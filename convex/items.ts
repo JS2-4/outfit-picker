@@ -1,5 +1,27 @@
-import { query, mutation, internalMutation } from "./_generated/server"
+import { query, mutation, internalMutation, type MutationCtx } from "./_generated/server"
+import type { Id } from "./_generated/dataModel"
 import { v } from "convex/values"
+
+// Deletes stored files, skipping repeats and anything already gone. A photo
+// side can hold the same id in two fields (the one on show is also its
+// original or its cleaned-up version), and deleting a file twice — or one
+// that's missing — throws, which would take the whole mutation down with it.
+async function deleteFiles(ctx: MutationCtx, ids: (Id<"_storage"> | undefined)[]) {
+  const unique = [...new Set(ids.filter((id): id is Id<"_storage"> => id !== undefined))]
+  for (const id of unique) {
+    if (await ctx.db.system.get("_storage", id)) await ctx.storage.delete(id)
+  }
+}
+
+// Which version of a cleaned-up photo is on show, or null when the side has
+// never been cleaned up (so there's nothing to switch between).
+function photoVersion(
+  shown: Id<"_storage"> | undefined,
+  enhanced: Id<"_storage"> | undefined
+): "ORIGINAL" | "ENHANCED" | null {
+  if (!enhanced) return null
+  return shown === enhanced ? "ENHANCED" : "ORIGINAL"
+}
 
 export const generateUploadUrl = mutation({
   handler: async (ctx) => {
@@ -49,6 +71,17 @@ export const getItem = query({
       backImageUrl: item.backImageId
         ? await ctx.storage.getUrl(item.backImageId)
         : null,
+      // The plain cut-outs behind any cleaned-up photos. The front one is what
+      // analysis reads (convex/analyze.ts); both are what a re-clean starts
+      // from, so a second clean-up never works on the first one's output.
+      frontOriginalImageUrl: item.frontOriginalImageId
+        ? await ctx.storage.getUrl(item.frontOriginalImageId)
+        : null,
+      backOriginalImageUrl: item.backOriginalImageId
+        ? await ctx.storage.getUrl(item.backOriginalImageId)
+        : null,
+      frontPhotoVersion: photoVersion(item.frontImageId, item.frontEnhancedImageId),
+      backPhotoVersion: photoVersion(item.backImageId, item.backEnhancedImageId),
     }
   },
 })
@@ -61,6 +94,12 @@ export const createItem = mutation({
     name: v.optional(v.string()),
     frontImageId: v.optional(v.id("_storage")),
     backImageId: v.optional(v.id("_storage")),
+    // Set only for a side whose photo was cleaned up on the way in — see the
+    // schema. frontImageId/backImageId is the one on show either way.
+    frontOriginalImageId: v.optional(v.id("_storage")),
+    frontEnhancedImageId: v.optional(v.id("_storage")),
+    backOriginalImageId: v.optional(v.id("_storage")),
+    backEnhancedImageId: v.optional(v.id("_storage")),
     materialHint: v.optional(v.string()),
     silhouetteHint: v.optional(v.string()),
     itemValue: v.optional(v.string()),
@@ -73,6 +112,10 @@ export const createItem = mutation({
       name: args.name,
       frontImageId: args.frontImageId,
       backImageId: args.backImageId,
+      frontOriginalImageId: args.frontOriginalImageId,
+      frontEnhancedImageId: args.frontEnhancedImageId,
+      backOriginalImageId: args.backOriginalImageId,
+      backEnhancedImageId: args.backEnhancedImageId,
       materialHint: args.materialHint,
       silhouetteHint: args.silhouetteHint,
       itemValue: args.itemValue,
@@ -105,6 +148,12 @@ export const updateItem = mutation({
     colorShade: v.optional(v.string()),
     frontImageId: v.optional(v.id("_storage")),
     backImageId: v.optional(v.id("_storage")),
+    // Only meaningful alongside a NEW frontImageId/backImageId: the original
+    // and cleaned-up versions of that new photo, when it was cleaned up.
+    frontOriginalImageId: v.optional(v.id("_storage")),
+    frontEnhancedImageId: v.optional(v.id("_storage")),
+    backOriginalImageId: v.optional(v.id("_storage")),
+    backEnhancedImageId: v.optional(v.id("_storage")),
     materialHint: v.optional(v.string()),
     silhouetteHint: v.optional(v.string()),
     itemValue: v.optional(v.string()),
@@ -145,11 +194,25 @@ export const updateItem = mutation({
     const existing = await ctx.db.get(args.id)
     if (!existing) return
 
-    if (args.frontImageId && existing.frontImageId && args.frontImageId !== existing.frontImageId) {
-      await ctx.storage.delete(existing.frontImageId)
+    // A replaced photo takes every version of the old one with it — the one
+    // on show, and its original and cleaned-up versions if it had them — so
+    // nothing is left orphaned in storage. A side that wasn't replaced is
+    // left exactly as it was, including which version is on show.
+    const newFront = args.frontImageId && args.frontImageId !== existing.frontImageId
+    const newBack = args.backImageId && args.backImageId !== existing.backImageId
+    if (newFront) {
+      await deleteFiles(ctx, [
+        existing.frontImageId,
+        existing.frontOriginalImageId,
+        existing.frontEnhancedImageId,
+      ])
     }
-    if (args.backImageId && existing.backImageId && args.backImageId !== existing.backImageId) {
-      await ctx.storage.delete(existing.backImageId)
+    if (newBack) {
+      await deleteFiles(ctx, [
+        existing.backImageId,
+        existing.backOriginalImageId,
+        existing.backEnhancedImageId,
+      ])
     }
 
     await ctx.db.patch(args.id, {
@@ -161,6 +224,21 @@ export const updateItem = mutation({
       primaryColor: args.colors && args.colors.length > 0 ? args.colors[0] : undefined,
       frontImageId: args.frontImageId ?? existing.frontImageId,
       backImageId: args.backImageId ?? existing.backImageId,
+      // Explicitly undefined when the new photo wasn't cleaned up, which
+      // removes the old photo's version fields rather than leaving them
+      // pointing at files that were just deleted.
+      ...(newFront
+        ? {
+            frontOriginalImageId: args.frontOriginalImageId,
+            frontEnhancedImageId: args.frontEnhancedImageId,
+          }
+        : {}),
+      ...(newBack
+        ? {
+            backOriginalImageId: args.backOriginalImageId,
+            backEnhancedImageId: args.backEnhancedImageId,
+          }
+        : {}),
       materialHint: args.materialHint,
       silhouetteHint: args.silhouetteHint,
       itemValue: args.itemValue,
@@ -179,14 +257,90 @@ export const deleteItem = mutation({
     const item = await ctx.db.get(args.id)
     if (!item) return
 
-    if (item.frontImageId) {
-      await ctx.storage.delete(item.frontImageId)
-    }
-    if (item.backImageId) {
-      await ctx.storage.delete(item.backImageId)
-    }
+    await deleteFiles(ctx, [
+      item.frontImageId,
+      item.backImageId,
+      item.frontOriginalImageId,
+      item.frontEnhancedImageId,
+      item.backOriginalImageId,
+      item.backEnhancedImageId,
+    ])
 
     await ctx.db.delete(args.id)
+  },
+})
+
+const photoSide = v.union(v.literal("front"), v.literal("back"))
+
+// WRITE: attach a freshly cleaned-up photo to a piece that's already in the
+// closet, and put it on show. The plain cut-out it was made from becomes the
+// side's original — unless the side was already cleaned up, in which case
+// its original stays the original (a re-clean starts from it, never from the
+// previous clean-up) and the previous cleaned-up file is deleted.
+export const setEnhancedPhoto = mutation({
+  args: { id: v.id("items"), side: photoSide, enhancedImageId: v.id("_storage") },
+  returns: v.null(),
+  handler: async (ctx, args) => {
+    const item = await ctx.db.get("items", args.id)
+    const shown = item ? (args.side === "front" ? item.frontImageId : item.backImageId) : undefined
+    if (!item || !shown) {
+      // The piece was deleted, or lost that photo, while the clean-up ran.
+      // Nothing to attach it to, and nothing should be left in storage.
+      await deleteFiles(ctx, [args.enhancedImageId])
+      return null
+    }
+    const original =
+      (args.side === "front" ? item.frontOriginalImageId : item.backOriginalImageId) ?? shown
+    const previous = args.side === "front" ? item.frontEnhancedImageId : item.backEnhancedImageId
+    if (previous && previous !== args.enhancedImageId && previous !== original) {
+      await deleteFiles(ctx, [previous])
+    }
+    await ctx.db.patch(
+      "items",
+      args.id,
+      args.side === "front"
+        ? {
+            frontImageId: args.enhancedImageId,
+            frontOriginalImageId: original,
+            frontEnhancedImageId: args.enhancedImageId,
+          }
+        : {
+            backImageId: args.enhancedImageId,
+            backOriginalImageId: original,
+            backEnhancedImageId: args.enhancedImageId,
+          }
+    )
+    return null
+  },
+})
+
+// WRITE: switch which version of a cleaned-up photo is on show. Both files
+// are kept, so this is free to flip back and forth.
+export const showPhotoVersion = mutation({
+  args: {
+    id: v.id("items"),
+    side: photoSide,
+    version: v.union(v.literal("ORIGINAL"), v.literal("ENHANCED")),
+  },
+  returns: v.null(),
+  handler: async (ctx, args) => {
+    const item = await ctx.db.get("items", args.id)
+    if (!item) return null
+    const target =
+      args.side === "front"
+        ? args.version === "ORIGINAL"
+          ? item.frontOriginalImageId
+          : item.frontEnhancedImageId
+        : args.version === "ORIGINAL"
+          ? item.backOriginalImageId
+          : item.backEnhancedImageId
+    if (!target) return null
+    await ctx.db.patch(
+      "items",
+      args.id,
+      args.side === "front" ? { frontImageId: target } : { backImageId: target }
+    )
+    return null
   },
 })
 

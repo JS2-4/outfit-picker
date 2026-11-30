@@ -10,9 +10,13 @@
 
 import type * as analyze from "../analyze.js";
 import type * as analyzeOutfit from "../analyzeOutfit.js";
+import type * as enhance from "../enhance.js";
+import type * as fitMath from "../fitMath.js";
 import type * as items from "../items.js";
 import type * as migrations from "../migrations.js";
 import type * as outfits from "../outfits.js";
+import type * as sizing from "../sizing.js";
+import type * as sizingRead from "../sizingRead.js";
 
 import type {
   ApiFromModules,
@@ -23,9 +27,13 @@ import type {
 declare const fullApi: ApiFromModules<{
   analyze: typeof analyze;
   analyzeOutfit: typeof analyzeOutfit;
+  enhance: typeof enhance;
+  fitMath: typeof fitMath;
   items: typeof items;
   migrations: typeof migrations;
   outfits: typeof outfits;
+  sizing: typeof sizing;
+  sizingRead: typeof sizingRead;
 }>;
 
 /**

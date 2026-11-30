@@ -7,6 +7,10 @@ import { SettingsModal } from "./SettingsModal"
 const links = [
   { href: "/", label: "CLOTHING" },
   { href: "/outfits", label: "OUTFITS" },
+  // Sits above PROFILE because it's a tool you use while shopping, in the same
+  // way CLOTHING and OUTFITS are things you do with the closet — PROFILE is
+  // account-shaped and belongs at the bottom of that group.
+  { href: "/sizing", label: "SIZING HELP" },
   { href: "/profile", label: "PROFILE" },
 ]
 

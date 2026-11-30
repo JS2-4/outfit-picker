@@ -5,6 +5,7 @@ import Link from "next/link"
 import { useMutation, useQuery } from "convex/react"
 import { api } from "@/convex/_generated/api"
 import MenuPanel from "@/components/MenuPanel"
+import { HeaderActionButton, PlusIcon, TrashIcon } from "@/components/HeaderActionButton"
 
 // SORT BY options, in the order they appear in the dropdown. Deliberately
 // shorter than the closet's list — an outfit has far fewer sortable
@@ -125,7 +126,13 @@ export default function OutfitsPage() {
           gap-7 holding menu + filter + SORT BY, same right group at gap-6, and
           no bottom rule. Keeping the two tabs identical is the whole point —
           the menu button shouldn't move when you switch between them. */}
-      <header className="flex items-center justify-between px-8 py-3">
+      {/* Pinned to the same literal as the closet, item and Sizing Help
+          headers rather than left to padding plus whatever the tallest child
+          happens to be. It had been py-3, which worked out at about 45px
+          against those pages' 72 — so the menu button already jumped when you
+          switched tabs, and dropping a 36px disc in here would have moved it
+          again. One number, shared, can't drift. */}
+      <header className="flex h-[72px] items-center justify-between px-8">
         <div className="flex items-center gap-7">
           <MenuPanel />
 
@@ -207,22 +214,21 @@ export default function OutfitsPage() {
           </div>
         </div>
 
-        <div className="flex items-center gap-6">
+        {/* Circular actions, matching the closet page exactly — same
+            component, same gap, same order, so the pair doesn't move or
+            change shape when you switch tabs. */}
+        <div className="flex items-center gap-3">
           {/* Toggles delete mode. Identical to the closet page's, including
               the press animation — the only difference is what it deletes. */}
-          <button
-            type="button"
+          <HeaderActionButton
+            label={deleteMode ? "DONE" : "DELETE"}
+            ariaLabel={deleteMode ? "Exit delete mode" : "Delete outfits"}
+            pressed={deleteMode}
+            danger={deleteMode}
             onClick={() => {
               setDeleteMode((prev) => !prev)
               setTrashPressCount((count) => count + 1)
             }}
-            aria-label={deleteMode ? "Exit delete mode" : "Delete outfits"}
-            aria-pressed={deleteMode}
-            className={`inline-flex items-center justify-center transition-colors duration-200 ${
-              deleteMode
-                ? "text-red-500 hover:text-red-600"
-                : "text-black/60 hover:text-black dark:text-white/60 dark:hover:text-white"
-            }`}
           >
             {/* Keyed on trashPressCount to force a remount per click — a fresh
                 DOM node always restarts the animation from frame 0, which a
@@ -231,37 +237,15 @@ export default function OutfitsPage() {
                 on page load is silent. */}
             <span
               key={trashPressCount}
-              className={
-                trashPressCount > 0
-                  ? "animate-trash-press inline-block h-5 w-5"
-                  : "inline-block h-5 w-5"
-              }
+              className={trashPressCount > 0 ? "animate-trash-press flex h-5 w-5" : "flex h-5 w-5"}
             >
-              <svg
-                xmlns="http://www.w3.org/2000/svg"
-                viewBox="0 0 24 24"
-                fill="none"
-                stroke="currentColor"
-                strokeWidth="1.5"
-                className="h-5 w-5"
-              >
-                <path
-                  strokeLinecap="round"
-                  strokeLinejoin="round"
-                  d="M6 7h12M9 7V5a1 1 0 011-1h4a1 1 0 011 1v2m-8 0v12a2 2 0 002 2h6a2 2 0 002-2V7H8z"
-                />
-              </svg>
+              <TrashIcon />
             </span>
-          </button>
+          </HeaderActionButton>
 
-          {/* Was a bare "+". Now reads as text, matching ADD ITEM in the same
-              position on the closet page. */}
-          <Link
-            href="/outfits/new"
-            className="text-xs tracking-widest text-black/60 transition-colors duration-200 hover:text-black dark:text-white/60 dark:hover:text-white"
-          >
-            NEW OUTFIT
-          </Link>
+          <HeaderActionButton label="NEW OUTFIT" href="/outfits/new">
+            <PlusIcon />
+          </HeaderActionButton>
         </div>
       </header>
 

@@ -9,6 +9,18 @@ export default defineSchema({
     name: v.optional(v.string()),
     frontImageId: v.optional(v.id("_storage")),
     backImageId: v.optional(v.id("_storage")),
+    // Both versions of a photo that's been through the AI clean-up (ENHANCE
+    // PHOTOS — see convex/enhance.ts and app/photoPipeline.ts). frontImageId
+    // and backImageId stay "the photo on show" for everything that reads
+    // them; these record what it could be switched to. Set in pairs, and only
+    // for a side that has a cleaned-up version: the plain cut-out is kept
+    // because the AI redraws the piece, and you may prefer the real thing.
+    // Analysis reads the original when there is one, since its colours are
+    // the photographed ones rather than the model's.
+    frontOriginalImageId: v.optional(v.id("_storage")),
+    frontEnhancedImageId: v.optional(v.id("_storage")),
+    backOriginalImageId: v.optional(v.id("_storage")),
+    backEnhancedImageId: v.optional(v.id("_storage")),
     silhouette: v.optional(v.string()),
     material: v.optional(v.string()),
     // User-provided hints from the Add Item form's "ADDITIONAL INFO" section.
@@ -184,6 +196,135 @@ export default defineSchema({
     highestImpactImprovement: v.optional(v.string()),
     whenToWear: v.optional(v.string()),
     analyzedAt: v.optional(v.number()),
+    createdAt: v.number(),
+  }),
+
+  // One row, always. The person's own measurements, used to read a size
+  // chart against. Height/weight/sex are what the form asks for up front
+  // because almost everyone knows those; the tape measurements below are
+  // optional and, where present, REPLACE the estimate rather than
+  // supplementing it (see convex/sizing.ts) — a number you measured beats
+  // any number inferred from height and weight.
+  //
+  // Everything is stored in metric regardless of what the form displays.
+  // The unit toggle is a display preference only, so switching it can never
+  // alter a saved figure.
+  bodyProfile: defineTable({
+    heightCm: v.optional(v.number()),
+    weightKg: v.optional(v.number()),
+    // "MALE" | "FEMALE". Not a boolean: size charts are published per
+    // gendered size run, and a chart read as a men's run has to be compared
+    // against men's proportions.
+    sex: v.optional(v.string()),
+    // "IMPERIAL" | "METRIC" — which units the form shows. Display only.
+    units: v.optional(v.string()),
+    // Optional tape measurements, in cm. Body measurements, not garment.
+    chestCm: v.optional(v.number()),
+    waistCm: v.optional(v.number()),
+    hipCm: v.optional(v.number()),
+    inseamCm: v.optional(v.number()),
+    shoulderCm: v.optional(v.number()),
+    sleeveCm: v.optional(v.number()),
+    // "SNUG" | "TRUE_TO_SIZE" | "RELAXED". Shifts the target garment width,
+    // so the same chart can recommend different sizes for two people with
+    // identical measurements who like their clothes differently.
+    fitPreference: v.optional(v.string()),
+    updatedAt: v.number(),
+  }),
+
+  // One uploaded size chart — a photo or screenshot of a brand's size table,
+  // plus what was read off it and the fit verdict computed from it.
+  sizeCharts: defineTable({
+    label: v.optional(v.string()),
+    brand: v.optional(v.string()),
+    // SWEATER / HOODIE / JACKET / PANTS / … see GARMENT_TYPES in
+    // convex/fitMath.ts. Decides which body measurement drives the size pick
+    // and how much ease the garment is expected to carry.
+    garmentType: v.string(),
+    imageId: v.id("_storage"),
+
+    // ---- what the vision pass read off the image ----
+    // "CM" | "IN", as printed on the chart. Values below are normalized to
+    // cm on the way in, so this is kept only so the UI can say which unit
+    // the original was in.
+    chartUnit: v.optional(v.string()),
+    // THE single most important field on this table. A size chart's "chest"
+    // column is one of two completely different things: the chest the
+    // garment is meant to FIT (body), or the chest the garment itself
+    // MEASURES laid flat (garment). The same 56cm means a size M in one
+    // reading and a size XXL in the other, so guessing here is the main way
+    // chart-reading goes wrong. "BODY" | "GARMENT".
+    measurementBasis: v.optional(v.string()),
+    // "MENS" | "WOMENS" | "UNISEX" — which size run the chart publishes.
+    sizeRun: v.optional(v.string()),
+    // The actual printed words the BODY/GARMENT call above was made from
+    // ("to fit chest", "garment measured flat"). Stored so the UI can show
+    // what the reading was based on rather than asking anyone to take it on
+    // faith, and asked for BEFORE the call itself in the prompt so the
+    // answer follows the evidence instead of the reverse.
+    basisEvidence: v.optional(v.string()),
+    // Column names vary endlessly by brand ("body length", "HPS to hem",
+    // "1/2 chest"), so rows are stored as free-form name/value pairs rather
+    // than fixed columns. Values are cm.
+    sizes: v.optional(
+      v.array(
+        v.object({
+          label: v.string(),
+          measurements: v.array(
+            v.object({
+              // One of the canonical names in CANONICAL_MEASUREMENTS
+              // (convex/fitMath.ts), so the comparison code never has to
+              // pattern-match a brand's wording.
+              name: v.string(),
+              // Full circumference (or full length) in cm. Charts that print
+              // half-measures — "1/2 chest", "pit to pit", or just "width" —
+              // are doubled on the way in, which is why `printedAs` is kept:
+              // the number here will not match the number on the image.
+              value: v.number(),
+              printedAs: v.optional(v.string()),
+              // Whether `value` is twice what the chart printed. Recorded
+              // rather than re-derived from `printedAs` in the UI, so the
+              // table marks exactly the columns the arithmetic actually
+              // doubled instead of a second guess at the same question.
+              doubled: v.optional(v.boolean()),
+              // The figure exactly as the chart prints it, in `chartUnit` —
+              // before the unit conversion, before any doubling, before the
+              // scale repair. `value` is the number the arithmetic needs and
+              // this is the number on the image, and when the two disagree
+              // the only way to check the reading against the picture is to
+              // have kept both. Optional because charts read before this
+              // field existed don't carry it.
+              printedValue: v.optional(v.number()),
+            })
+          ),
+        })
+      )
+    ),
+    // Anything about the chart worth surfacing but not expressible as a
+    // number — e.g. "lengths are listed for the tall fit only".
+    readNotes: v.optional(v.string()),
+    readError: v.optional(v.string()),
+    readAt: v.optional(v.number()),
+
+    // Whether you've deliberately kept this chart. A chart is written as soon
+    // as it's added, because reading the image needs a row and a stored blob
+    // to work from — but until this is set it's a draft: the numbers above
+    // are provisional and the switcher marks it UNSAVED.
+    //
+    // Note what this does NOT do: it never freezes the recommendation. What a
+    // saved chart keeps is the table that was read off the image. The size it
+    // suggests is still derived on every read from your current measurements,
+    // so it moves when you do.
+    saved: v.optional(v.boolean()),
+
+    // No fit verdict is stored here on purpose. Picking a size from `sizes`
+    // above plus bodyProfile is pure arithmetic over two small documents
+    // (convex/fitMath.ts), so the query computes it on read instead. That
+    // costs nothing, and it removes the whole staleness problem a stored
+    // verdict creates: edit your weight and every chart's recommendation
+    // re-renders immediately, with no way for a saved figure to disagree
+    // with the measurements it was derived from.
+
     createdAt: v.number(),
   }),
 })

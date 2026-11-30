@@ -6,48 +6,13 @@ import Link from "next/link"
 import { useAction, useMutation, useQuery } from "convex/react"
 import { api } from "@/convex/_generated/api"
 import { MenuPanel } from "@/components/MenuPanel"
+import { HeaderActionButton, PlusIcon } from "@/components/HeaderActionButton"
 import { usePendingUploads } from "./PendingUploadsContext"
+import { processPhoto } from "./photoPipeline"
 
-// Background removal + resize/edge-cleanup/crop all run inside
-// app/photoProcessing.worker.ts — a dedicated Web Worker — via runInWorker()
-// below, rather than here on the main thread. That's not just about
-// reaching self-hosted assets (see BG_REMOVAL_PUBLIC_PATH): the
-// @imgly/background-removal library blocks the calling thread by default no
-// matter where it's called from — its own worker-proxying option only
-// kicks in when device is "gpu" AND the browser supports WebGPU (confirmed
-// by reading the library's source). On CPU it's always synchronous. Running
-// the whole pipeline inside our own worker is what actually keeps this page
-// clickable and its animations running throughout every upload, regardless
-// of GPU/WebGPU support. See the worker file for the full explanation and
-// the ported resize/edge-cleanup/crop logic.
-const BG_REMOVAL_PUBLIC_PATH = "/bg-removal/"
-
-// Spins up a fresh worker per call (rather than one shared worker) so
-// concurrent uploads — e.g. submitting a second Add Item while an earlier
-// one is still processing, which this app's pendingUploads list explicitly
-// supports — can never cross-talk with each other's postMessage responses.
-// Worker start-up cost is negligible next to the multi-second model
-// inference it's about to run.
-function runInWorker(file: File, publicPath: string): Promise<Blob> {
-  return new Promise((resolve, reject) => {
-    const worker = new Worker(new URL("./photoProcessing.worker.ts", import.meta.url), {
-      type: "module",
-    })
-    worker.onmessage = (event: MessageEvent) => {
-      worker.terminate()
-      if (event.data?.error) {
-        reject(new Error(event.data.error))
-      } else {
-        resolve(event.data.blob as Blob)
-      }
-    }
-    worker.onerror = (event: ErrorEvent) => {
-      worker.terminate()
-      reject(event.error ?? new Error(event.message))
-    }
-    worker.postMessage({ file, publicPath })
-  })
-}
+// Photo processing — background removal, the free colour clean-up, framing,
+// and the optional AI clean-up behind ENHANCE PHOTOS — lives in
+// app/photoPipeline.ts, shared with the item page's edit menu.
 
 type Category = "SHIRTS" | "PANTS" | "SHOES" | "OUTERWEAR" | "ACCESSORIES"
 
@@ -69,8 +34,14 @@ const categoryDisplayNames: Partial<Record<Category, string>> = {
   SHOES: "FOOTWEAR",
 }
 
-function categoryDisplayName(category: Category): string {
-  return categoryDisplayNames[category] ?? category
+// Takes a plain string, not Category, because the value that reaches it is
+// item.category straight out of Convex — a column that can hold anything, and
+// is typed `string` accordingly. The `??` below is already the answer for a
+// value this doesn't recognise (show it as-is), so the cast belongs here next
+// to that fallback rather than at each call site, where `as Category` would be
+// asserting something about the database that isn't true.
+function categoryDisplayName(category: string): string {
+  return categoryDisplayNames[category as Category] ?? category
 }
 
 // Subcategory ("TYPE") options, keyed by the internal category value —
@@ -275,9 +246,15 @@ const categoryImageScaleBySubcategory: Partial<Record<Category, Partial<Record<s
 // category-wide default, then to 1 (uncorrected) if the category has no
 // entry either. This is the REAL PHOTO scale — the skeleton goes through
 // getSkeletonImageScale below, which usually defers right back to this.
-function getImageScale(category: Category, subcategory?: string): number {
-  const override = subcategory ? categoryImageScaleBySubcategory[category]?.[subcategory] : undefined
-  return override ?? categoryImageScale[category] ?? 1
+// `category: string` for the same reason as categoryDisplayName above: the
+// caller in the tile grid passes item.category from the database. The existing
+// `?? 1` is the right behaviour for an unrecognised category, so nothing about
+// this changes except that it now typechecks — which matters because `next
+// build` typechecks, so these two call sites were a production build failure.
+function getImageScale(category: string, subcategory?: string): number {
+  const key = category as Category
+  const override = subcategory ? categoryImageScaleBySubcategory[key]?.[subcategory] : undefined
+  return override ?? categoryImageScale[key] ?? 1
 }
 
 // Skeleton-only scale overrides — the deliberate exception to the
@@ -401,9 +378,10 @@ function HomePageContent() {
   const [itemValue, setItemValue] = useState("")
   const [frontPreviewUrl, setFrontPreviewUrl] = useState<string | null>(null)
   const [backPreviewUrl, setBackPreviewUrl] = useState<string | null>(null)
-  // Placeholder toggle only — not wired to any AI photo-enhancement feature
-  // yet. That feature is on hold pending a paid image-generation API; this
-  // just reserves the UI spot and default state for when it's built.
+  // The AI clean-up for this upload's photos (see app/photoPipeline.ts): a
+  // product-photo redraw via Cloudflare's free tier, on top of the cut-out.
+  // On by default, and harmless when it can't run — not set up, or the day's
+  // free allowance used — because the piece just keeps its plain cut-out.
   const [enhancePhotos, setEnhancePhotos] = useState(true)
   const [isSubmitting, setIsSubmitting] = useState(false)
   // Lives in PendingUploadsContext (provided from layout.tsx), not as local
@@ -418,15 +396,10 @@ function HomePageContent() {
   // Toggled by the trash-can button in the header. While true, hovering an
   // individual tile covers it with an overlay and shows the delete icon;
   // while false, tiles never show the overlay no matter what.
-  const [deleteMode, setDeleteMode] = useState(false)
-  // Bumped on every trash-can click, independent of deleteMode itself —
-  // used purely as a React `key` (see the button below) to force the icon
-  // to remount and replay its grow-then-shrink press animation every
-  // single click, even two rapid clicks in a row where a boolean flag
-  // toggling true->false->true might not actually change anything for
-  // React to notice. This is on top of (not instead of) the existing
-  // red/black color change, which is driven by deleteMode as before.
-  const [trashPressCount, setTrashPressCount] = useState(0)
+  // Delete mode used to live here: a trash toggle in the header that armed a
+  // hover overlay on every tile. It's gone, along with that overlay — each
+  // tile's ••• menu already has DELETE, and two routes to the same
+  // destructive action is one more than anyone needs.
   // Toggled from the switch in the Add Item modal's header. Controls
   // whether the "+" add-tile shows up in the grid next to the clothing
   // pieces (the header's "ADD ITEM" button always works regardless).
@@ -453,7 +426,6 @@ function HomePageContent() {
   // clipping the dropdown before it could fully show.
   const [sortMode, setSortMode] = useState<SortMode>("RECENTLY_ADDED")
   const [showSortMenu, setShowSortMenu] = useState(false)
-  const sortContainerRef = useRef<HTMLDivElement>(null)
 
   useEffect(() => {
     if (categoryParam && categories.includes(categoryParam)) {
@@ -525,7 +497,11 @@ function HomePageContent() {
   useEffect(() => {
     if (!showSortMenu) return
     function handleClickOutside(e: MouseEvent) {
-      if (sortContainerRef.current && !sortContainerRef.current.contains(e.target as Node)) {
+      // Matched by attribute rather than against a ref, because the sort
+      // control is rendered twice — once for each header layout — and a ref
+      // can only ever point at whichever rendered last. Clicking inside the
+      // visible one would then look like a click outside the other.
+      if (!(e.target as Element).closest?.("[data-sort-menu]")) {
         setShowSortMenu(false)
       }
     }
@@ -537,6 +513,7 @@ function HomePageContent() {
   const createItem = useMutation(api.items.createItem)
   const generateUploadUrl = useMutation(api.items.generateUploadUrl)
   const analyzeItem = useAction(api.analyze.analyzeItem)
+  const enhancePhoto = useAction(api.enhance.enhancePhoto)
   const toggleFavorite = useMutation(api.items.toggleFavorite)
   const deleteItem = useMutation(api.items.deleteItem)
 
@@ -667,28 +644,6 @@ function HomePageContent() {
     }
   }
 
-  // Uploads a photo and returns the FINAL, processed storage id. All the
-  // actual image work (background removal + resize + edge cleanup + crop)
-  // happens inside runInWorker()'s dedicated Web Worker, not here — see
-  // that function's comment above for why that's what actually keeps this
-  // page responsive during upload. window.location.origin is only safe to
-  // read inside this function (never at module scope), since this file's
-  // top level also runs during server-side rendering, where window doesn't
-  // exist.
-  async function uploadPhoto(file: File): Promise<any> {
-    const finalBlob = await runInWorker(file, `${window.location.origin}${BG_REMOVAL_PUBLIC_PATH}`)
-
-    const uploadUrl = await generateUploadUrl()
-    const result = await fetch(uploadUrl, {
-      method: "POST",
-      headers: { "Content-Type": "image/png" },
-      body: finalBlob,
-    })
-    const { storageId } = await result.json()
-
-    return storageId
-  }
-
   async function handleAddItem(e: React.FormEvent) {
     e.preventDefault()
     setIsSubmitting(true)
@@ -701,6 +656,7 @@ function HomePageContent() {
     const materialForUpload = materialHint || undefined
     const silhouetteForUpload = silhouetteHint || undefined
     const itemValueForUpload = itemValue || undefined
+    const enhanceForUpload = enhancePhotos
 
     // Remembers this TYPE as the one to default to next time the Add Item
     // form opens for this same category — see lastSubcategoryByCategory
@@ -775,22 +731,36 @@ function HomePageContent() {
     )
 
     try {
-      const frontImageId = frontFile ? await uploadPhoto(frontFile) : undefined
-      const backImageId = backFile ? await uploadPhoto(backFile) : undefined
+      // Front and back one after the other, as before: each runs its own
+      // background-removal model, and two at once would only halve the speed
+      // of both on a phone.
+      const photoOptions = {
+        enhance: enhanceForUpload,
+        category: categoryForUpload,
+        subcategory: subcategoryForUpload,
+        enhancePhoto,
+        generateUploadUrl,
+      }
+      const front = frontFile ? await processPhoto(frontFile, photoOptions) : undefined
+      const back = backFile ? await processPhoto(backFile, photoOptions) : undefined
 
       const newItemId = await createItem({
         category: categoryForUpload,
         subcategory: subcategoryForUpload,
         code,
         name: nameForUpload || undefined,
-        frontImageId,
-        backImageId,
+        frontImageId: front?.imageId,
+        backImageId: back?.imageId,
+        frontOriginalImageId: front?.originalImageId,
+        frontEnhancedImageId: front?.enhancedImageId,
+        backOriginalImageId: back?.originalImageId,
+        backEnhancedImageId: back?.enhancedImageId,
         materialHint: materialForUpload,
         silhouetteHint: silhouetteForUpload,
         itemValue: itemValueForUpload,
       })
 
-      if (frontImageId) {
+      if (front) {
         // Attaches the real item's id to this still-alive pending upload —
         // see itemId in PendingUploadsContext.tsx — which hides the bare,
         // just-created row from the real grid (visibleItems above) so only
@@ -817,6 +787,134 @@ function HomePageContent() {
       removePendingUpload(localId)
     }
   }
+
+  // ---- header controls, authored once and placed twice -------------------
+  // Each returns markup only; everything they read and write lives in the
+  // component's own state, so rendering one of these on the phone layout and
+  // another on the desktop layout keeps them in step for free.
+
+  const categoryTabs = categories.map((category) => (
+    <button
+      key={category}
+      onClick={() => {
+        setActiveCategory(category)
+        // Subcategory options are category-specific — clear any active filter
+        // so a stale selection from the previous category can't silently keep
+        // filtering the new one.
+        setActiveSubcategoryFilter(null)
+      }}
+      className={`relative shrink-0 pb-1 text-xs tracking-widest transition-colors duration-200 ${
+        category === activeCategory
+          ? "text-black font-medium dark:text-white"
+          : "text-black/30 hover:text-black/60 dark:text-white/30 dark:hover:text-white/60"
+      }`}
+    >
+      {categoryDisplayName(category)}
+      <span
+        className={`absolute inset-x-0 -bottom-0.5 h-px origin-center bg-black transition-transform duration-300 dark:bg-white ${
+          category === activeCategory ? "scale-x-100" : "scale-x-0"
+        }`}
+      />
+    </button>
+  ))
+
+  // Toggles the TYPE row. Grouped with SORT BY because both change WHICH
+  // pieces the grid shows or in what order — two halves of the same idea —
+  // rather than changing the closet itself.
+  const filterControl = (withLabel: boolean) => (
+    <button
+      type="button"
+      onClick={() => setShowSubcategoryMenu((prev) => !prev)}
+      aria-label={showSubcategoryMenu ? "Hide type filter" : "Filter by type"}
+      aria-pressed={showSubcategoryMenu}
+      className={`inline-flex items-center gap-2.5 transition-colors duration-200 ${
+        showSubcategoryMenu || activeSubcategoryFilter
+          ? "text-black dark:text-white"
+          : "text-black/60 hover:text-black dark:text-white/60 dark:hover:text-white"
+      }`}
+    >
+      <svg
+        xmlns="http://www.w3.org/2000/svg"
+        viewBox="0 0 24 24"
+        fill="none"
+        stroke="currentColor"
+        strokeWidth="1.5"
+        className="h-5 w-5"
+      >
+        <path strokeLinecap="round" strokeLinejoin="round" d="M4 5h16l-6 7.5V18l-4 2v-7.5L4 5z" />
+      </svg>
+      {withLabel && <span className="text-xs tracking-widest">FILTER</span>}
+    </button>
+  )
+
+  // `align` is which edge the dropdown hangs from: the phone's sort control
+  // sits at the right of its row, so a left-anchored panel would run off the
+  // screen.
+  const sortControl = (align: "left" | "right") => (
+    <div data-sort-menu className="relative">
+      <button
+        type="button"
+        onClick={() => setShowSortMenu((prev) => !prev)}
+        aria-haspopup="listbox"
+        aria-expanded={showSortMenu}
+        /* pb-1 aligns this text with the category tabs, which carry pb-1 of
+           their own to leave room for the active-tab underline. Without it
+           SORT BY sits 2px below them. */
+        className={`inline-flex shrink-0 items-center gap-2 pb-1 text-xs tracking-widest transition-colors duration-200 ${
+          showSortMenu
+            ? "text-black dark:text-white"
+            : "text-black/60 hover:text-black dark:text-white/60 dark:hover:text-white"
+        }`}
+      >
+        SORT BY
+        <svg
+          xmlns="http://www.w3.org/2000/svg"
+          viewBox="0 0 24 24"
+          fill="none"
+          stroke="currentColor"
+          strokeWidth="1.5"
+          className={`h-3.5 w-3.5 transition-transform duration-200 sm:hidden ${
+            showSortMenu ? "rotate-180" : ""
+          }`}
+        >
+          <path strokeLinecap="round" strokeLinejoin="round" d="M6 9l6 6 6-6" />
+        </svg>
+      </button>
+
+      <div
+        role="listbox"
+        className={`absolute top-full z-20 mt-2 w-44 border border-black/10 bg-white py-1 shadow-lg transition-all duration-150 ease-out dark:border-white/10 dark:bg-neutral-900 ${
+          align === "right" ? "right-0 origin-top-right" : "left-0 origin-top-left"
+        } ${showSortMenu ? "scale-100 opacity-100" : "pointer-events-none scale-95 opacity-0"}`}
+      >
+        {sortOptions.map((option) => (
+          <button
+            key={option.key}
+            type="button"
+            role="option"
+            aria-selected={option.key === sortMode}
+            onClick={() => {
+              setSortMode(option.key)
+              setShowSortMenu(false)
+            }}
+            className={`block w-full px-3 py-2 text-left text-xs tracking-widest transition-colors duration-200 ${
+              option.key === sortMode
+                ? "text-black font-medium dark:text-white"
+                : "text-black/50 hover:text-black dark:text-white/50 dark:hover:text-white"
+            }`}
+          >
+            {option.label}
+          </button>
+        ))}
+      </div>
+    </div>
+  )
+
+  const addItemButton = (
+    <HeaderActionButton label="ADD ITEM" onClick={() => setShowAddForm(true)}>
+      <PlusIcon />
+    </HeaderActionButton>
+  )
 
   return (
     /* h-screen + overflow-hidden (rather than the old min-h-screen, which
@@ -849,217 +947,53 @@ function HomePageContent() {
           (a 20px icon in a button that builds a 21px line box). So this header
           was 45px while the other claimed 48: a silent 3px mismatch.
           Both are now pinned to the same literal, which can't drift. */}
-      <header className="flex h-[72px] items-center justify-between px-8">
-        {/* Gaps measured off the reference mockup: 40px inside this group,
-            48px between the category tabs, 32px on the right. They differ on
-            purpose — the tabs are pure text and need the most air to read as
-            separate targets, while the right pair is icon-plus-text and reads
-            correctly tighter. */}
-        <div className="flex items-center gap-10">
+      {/* Header. Two arrangements of the same controls, not two sets of
+          them: the tabs, the filter and the sort menu are each written once
+          (above, as categoryTabs / filterControl / sortControl) and placed
+          differently here.
+
+            Phone      [menu]      WARDROBE      [+]
+                       SHIRTS  PANTS  FOOTWEAR …      ← scrolls sideways
+                       ▽ FILTER                SORT BY ⌄
+
+            Desktop    [menu ▽ SORT BY]   SHIRTS PANTS …   [+]
+
+          MenuPanel renders once and sits in the first row of both layouts,
+          because a second instance would mean a second slide-out panel and a
+          second ESC listener competing with it. The filter and sort controls
+          are duplicated, which is fine: they hold no state of their own, and
+          they genuinely differ between the two — the phone's filter carries a
+          label and its sort menu opens right-aligned. */}
+      <header className="flex flex-col px-5 sm:h-[72px] sm:flex-row sm:items-center sm:justify-between sm:px-8">
+        <div className="flex h-[60px] shrink-0 items-center justify-between sm:h-auto sm:justify-start sm:gap-10">
           <MenuPanel />
 
-          {/* Filter sits between the menu and SORT BY: it belongs with the
-              controls that change WHICH pieces the grid shows, and SORT BY
-              changes their order — two halves of the same idea. It used to
-              live on the right next to DELETE and ADD ITEM, which are actions
-              that change the closet itself rather than the view of it. */}
-          <button
-            type="button"
-            onClick={() => setShowSubcategoryMenu((prev) => !prev)}
-            aria-label={showSubcategoryMenu ? "Hide type filter" : "Filter by type"}
-            aria-pressed={showSubcategoryMenu}
-            className={`inline-flex items-center justify-center transition-colors duration-200 ${
-              showSubcategoryMenu || activeSubcategoryFilter
-                ? "text-black dark:text-white"
-                : "text-black/60 hover:text-black dark:text-white/60 dark:hover:text-white"
-            }`}
-          >
-            <svg
-              xmlns="http://www.w3.org/2000/svg"
-              viewBox="0 0 24 24"
-              fill="none"
-              stroke="currentColor"
-              strokeWidth="1.5"
-              className="h-5 w-5"
-            >
-              <path strokeLinecap="round" strokeLinejoin="round" d="M4 5h16l-6 7.5V18l-4 2v-7.5L4 5z" />
-            </svg>
-          </button>
+          {/* The page has no title on desktop — the category tabs say where
+              you are. A phone shows one row at a time, so it needs one. */}
+          <h1 className="text-sm tracking-[0.2em] sm:hidden">WARDROBE</h1>
 
-          {/* SORT BY — lives here in the header, next to the menu button,
-              instead of inside the collapsible subcategory row below. That
-              row needs overflow-hidden for its own open/close animation to
-              work, which was clipping this dropdown before it could fully
-              render. Up here there's nothing clipping it. */}
-          <div ref={sortContainerRef} className="relative">
-            <button
-              type="button"
-              onClick={() => setShowSortMenu((prev) => !prev)}
-              aria-haspopup="listbox"
-              aria-expanded={showSortMenu}
-              /* pb-1 exists purely to align this text with the category tabs
-                 (SHIRTS, PANTS…) to the right. Those carry pb-1 of their own
-                 to leave room for the active-tab underline, which makes each
-                 tab 4px taller than its text. The header centers every child,
-                 so that padding sits entirely below the tab label and lifts it
-                 2px above the row's true centre — where an unpadded SORT BY
-                 was sitting. Matching the padding matches the lift exactly,
-                 rather than guessing at a nudge value.
-
-                 Note this raises SORT BY 2px above the two icons to its LEFT,
-                 which stay on the row's centre line. Adding the same pb-1 to
-                 the group wrapper would bring all three up together. */
-              className={`shrink-0 pb-1 text-xs tracking-widest transition-colors duration-200 ${
-                showSortMenu
-                  ? "text-black dark:text-white"
-                  : "text-black/60 hover:text-black dark:text-white/60 dark:hover:text-white"
-              }`}
-            >
-              SORT BY
-            </button>
-
-            <div
-              role="listbox"
-              className={`absolute left-0 top-full z-20 mt-2 w-44 origin-top-left border border-black/10 bg-white py-1 shadow-lg transition-all duration-150 ease-out dark:border-white/10 dark:bg-neutral-900 ${
-                showSortMenu ? "scale-100 opacity-100" : "pointer-events-none scale-95 opacity-0"
-              }`}
-            >
-              {sortOptions.map((option) => (
-                <button
-                  key={option.key}
-                  type="button"
-                  role="option"
-                  aria-selected={option.key === sortMode}
-                  onClick={() => {
-                    setSortMode(option.key)
-                    setShowSortMenu(false)
-                  }}
-                  className={`block w-full px-3 py-2 text-left text-xs tracking-widest transition-colors duration-200 ${
-                    option.key === sortMode
-                      ? "text-black font-medium dark:text-white"
-                      : "text-black/50 hover:text-black dark:text-white/50 dark:hover:text-white"
-                  }`}
-                >
-                  {option.label}
-                </button>
-              ))}
-            </div>
+          <div className="hidden items-center gap-10 sm:flex">
+            {filterControl(false)}
+            {sortControl("left")}
           </div>
+
+          <div className="sm:hidden">{addItemButton}</div>
         </div>
 
-        <nav className="flex gap-12">
-          {categories.map((category) => (
-            <button
-              key={category}
-              onClick={() => {
-                setActiveCategory(category)
-                // Subcategory options are category-specific — clear any
-                // active filter so a stale selection from the previous
-                // category can't silently keep filtering the new one.
-                setActiveSubcategoryFilter(null)
-              }}
-              className={`relative pb-1 text-xs tracking-widest transition-colors duration-200 ${
-                category === activeCategory
-                  ? "text-black font-medium dark:text-white"
-                  : "text-black/30 hover:text-black/60 dark:text-white/30 dark:hover:text-white/60"
-              }`}
-            >
-              {categoryDisplayName(category)}
-              <span
-                className={`absolute inset-x-0 -bottom-0.5 h-px origin-center bg-black transition-transform duration-300 dark:bg-white ${
-                  category === activeCategory ? "scale-x-100" : "scale-x-0"
-                }`}
-              />
-            </button>
-          ))}
+        {/* The negative margin lets the scroll area run to the screen edges
+            while the first and last tab still clear the page gutter, so a tab
+            scrolled half out of view is cut off by the screen rather than
+            appearing to stop short of it. */}
+        <nav className="no-scrollbar -mx-5 flex shrink-0 gap-9 overflow-x-auto px-5 sm:mx-0 sm:gap-12 sm:overflow-x-visible sm:px-0">
+          {categoryTabs}
         </nav>
 
-        <div className="flex items-center gap-8">
-          {/* Toggles delete mode — while active, hovering a tile covers it
-              with an overlay and reveals the delete icon. While inactive,
-              tiles never show the overlay. */}
-          <button
-            type="button"
-            onClick={() => {
-              setDeleteMode((prev) => !prev)
-              setTrashPressCount((count) => count + 1)
-            }}
-            aria-label={deleteMode ? "Exit delete mode" : "Delete items"}
-            aria-pressed={deleteMode}
-            className={`inline-flex items-center justify-center transition-colors duration-200 ${
-              deleteMode
-                ? "text-red-500 hover:text-red-600"
-                : "text-black/60 hover:text-black dark:text-white/60 dark:hover:text-white"
-            }`}
-          >
-            {/* Keyed on trashPressCount purely to force a remount on every
-                click — a fresh DOM node always restarts a CSS animation
-                from frame 0, which a boolean/class-toggle approach can't
-                guarantee for two rapid clicks in a row. animate-trash-press
-                is the grow-then-shrink press feedback (see globals.css);
-                the color change above is separate, driven by deleteMode.
-                The class is only added once trashPressCount > 0 — a CSS
-                animation plays as soon as an element carrying its class
-                first mounts, which on page load meant this played once
-                automatically on its very first render, unprompted, since
-                trashPressCount started at 0 but the class was always
-                present. Leaving the class off entirely until the first
-                real click means the icon's first-ever mount is silent.
-
-                The icon-sits-too-high bug lived on the BUTTON, not on this
-                span, and the asymmetry that caused it is Tailwind Preflight's
-                `svg { display: block }` rule. The FILTER button next to this
-                one has its <svg> as a direct child, so that button holds only
-                a BLOCK-level box: no line box, height exactly 20px. This
-                button wraps its svg in an inline-block <span>, which IS
-                inline-level content, so this button builds a line box sized
-                by the inherited line-height (24px) plus room reserved below
-                the baseline for text descenders — even though there is no
-                text here at all. Measured: 28px tall vs the filter button's
-                20px, with all 8 extra px hanging BELOW the icon. The row's
-                items-center then centers each 28px/20px BUTTON against its
-                siblings, so the trash button's icon — pinned to the top of
-                its taller box — lands 4px high. Sizing the span could never
-                fix this, since the extra space is in the button, not the span.
-
-                inline-flex items-center justify-center on the button is the
-                fix: a flex container blockifies its children, so the span
-                stops participating in baseline/line-box layout entirely and
-                the reserved descender space disappears regardless of
-                line-height. Verified in an isolated repro: 4px offset before,
-                0px after. (Dropping the span and putting the key/animation
-                straight on the svg fixes it too — same reason — but the span
-                is kept so the animation target stays separate from the icon.)
-                h-5 w-5 below still pins the span to the svg's exact 20px as a
-                second, independent safeguard. */}
-            <span
-              key={trashPressCount}
-              className={trashPressCount > 0 ? "animate-trash-press inline-block h-5 w-5" : "inline-block h-5 w-5"}
-            >
-              <svg
-                xmlns="http://www.w3.org/2000/svg"
-                viewBox="0 0 24 24"
-                fill="none"
-                stroke="currentColor"
-                strokeWidth="1.5"
-                className="h-5 w-5"
-              >
-                <path
-                  strokeLinecap="round"
-                  strokeLinejoin="round"
-                  d="M6 7h12M9 7V5a1 1 0 011-1h4a1 1 0 011 1v2m-8 0v12a2 2 0 002 2h6a2 2 0 002-2V7H8z"
-                />
-              </svg>
-            </span>
-          </button>
-
-          <button
-            onClick={() => setShowAddForm(true)}
-            className="text-xs tracking-widest text-black/60 transition-colors duration-200 hover:text-black dark:text-white/60 dark:hover:text-white"
-          >
-            ADD ITEM
-          </button>
+        <div className="flex items-center justify-between py-4 sm:hidden">
+          {filterControl(true)}
+          {sortControl("right")}
         </div>
+
+        <div className="hidden items-center gap-3 sm:flex">{addItemButton}</div>
       </header>
 
       {/* Subcategory ("TYPE") filter row — always mounted so it can animate
@@ -1086,7 +1020,7 @@ function HomePageContent() {
               directly beneath the header's own bottom padding, so the space
               above it was already being paid for twice. The bottom keeps its
               full padding because nothing below is contributing any. */}
-          <nav className="flex items-center gap-6 px-8 pt-1 pb-3">
+          <nav className="no-scrollbar flex items-center gap-6 overflow-x-auto px-5 pt-1 pb-3 sm:px-8">
             {subcategoryOptions[activeCategory].map((subcategory) => (
               <button
                 key={subcategory}
@@ -1169,7 +1103,14 @@ function HomePageContent() {
              caption reading as part of the tile below. Tiles are bordered
              cards now and carry their own caption inside, so the frame does
              that work and an even 22px gutter is what the mockup shows. */
-          className="grid grid-cols-2 gap-[22px] px-8 pt-6 pb-14 sm:grid-cols-3 md:grid-cols-5"
+          /* Capped and centred rather than filling whatever width the window
+             happens to be. Five columns across a 2560px monitor gave tiles
+             nearly 500px wide — a t-shirt photo rendered larger than the
+             garment, with the grid reading as a wall rather than a list. At
+             1600px the same five columns land around 290px each, and below
+             that nothing changes at all: a 1440 or 1512 laptop never reaches
+             the cap, so the layout it had is the layout it keeps. */
+          className="mx-auto grid w-full max-w-[1600px] grid-cols-2 gap-4 px-5 pt-4 pb-14 sm:grid-cols-3 sm:gap-[22px] sm:px-8 sm:pt-6 md:grid-cols-5"
         >
         {showReturnPlaceholder && returnHint ? (
           <Link
@@ -1192,13 +1133,6 @@ function HomePageContent() {
           </Link>
         ) : (
           visibleItems.map((item, index) => {
-            const isPendingThisItem = itemPendingDelete?._id === item._id
-            const overlayVisibilityClasses = isPendingThisItem
-              ? "opacity-100"
-              : deleteMode
-                ? "opacity-0 group-hover:opacity-100"
-                : "pointer-events-none opacity-0"
-
             const itemHref = item.frontImageUrl
               ? `/item/${item._id}?img=${encodeURIComponent(item.frontImageUrl)}`
               : `/item/${item._id}`
@@ -1304,51 +1238,6 @@ function HomePageContent() {
                             className="h-full w-full object-contain"
                           />
                         </div>
-
-                        {/* Delete affordance — only ever appears while delete
-                            mode is on (header trash button is red), and even
-                            then only on the specific tile being hovered: it
-                            covers that tile with a theme-aware overlay and
-                            centers a trash icon on it. Once you click it and
-                            the confirmation dialog opens for THIS item,
-                            isPendingThisItem forces the overlay to stay
-                            visible even after your mouse leaves the tile
-                            (moving toward the dialog's buttons would
-                            otherwise drop the CSS :hover state) — it only
-                            reverts to the normal hover rule once you cancel
-                            (itemPendingDelete goes back to null), or is moot
-                            once the item is actually deleted (the tile is
-                            gone). Uses pointer-events-none (not `disabled`)
-                            to go inert when delete mode is off — a disabled
-                            button swallows clicks entirely and won't let
-                            them bubble up to the surrounding Link, which is
-                            what broke navigation last time. */}
-                        <button
-                          type="button"
-                          tabIndex={deleteMode ? 0 : -1}
-                          onClick={(e) => {
-                            e.preventDefault()
-                            e.stopPropagation()
-                            setItemPendingDelete(item)
-                          }}
-                          aria-label={`Delete ${item.name ?? item.code}`}
-                          className={`absolute inset-0 z-10 flex items-center justify-center bg-white/80 transition-opacity duration-150 ease-out dark:bg-black/80 ${overlayVisibilityClasses}`}
-                        >
-                          <svg
-                            xmlns="http://www.w3.org/2000/svg"
-                            viewBox="0 0 24 24"
-                            fill="none"
-                            stroke="currentColor"
-                            strokeWidth="1.5"
-                            className="h-12 w-12 text-neutral-700 dark:text-white"
-                          >
-                            <path
-                              strokeLinecap="round"
-                              strokeLinejoin="round"
-                              d="M6 7h12M9 7V5a1 1 0 011-1h4a1 1 0 011 1v2m-8 0v12a2 2 0 002 2h6a2 2 0 002-2V7H8z"
-                            />
-                          </svg>
-                        </button>
                       </div>
                     </ViewTransition>
                   ) : (
@@ -1356,33 +1245,6 @@ function HomePageContent() {
                       <span className="text-xs text-black/20 dark:text-white/20">
                         {categoryDisplayName(item.category)}
                       </span>
-
-                      <button
-                        type="button"
-                        tabIndex={deleteMode ? 0 : -1}
-                        onClick={(e) => {
-                          e.preventDefault()
-                          e.stopPropagation()
-                          setItemPendingDelete(item)
-                        }}
-                        aria-label={`Delete ${item.name ?? item.code}`}
-                        className={`absolute inset-0 z-10 flex items-center justify-center bg-white/80 transition-opacity duration-150 ease-out dark:bg-black/80 ${overlayVisibilityClasses}`}
-                      >
-                        <svg
-                          xmlns="http://www.w3.org/2000/svg"
-                          viewBox="0 0 24 24"
-                          fill="none"
-                          stroke="currentColor"
-                          strokeWidth="1.5"
-                          className="h-12 w-12 text-neutral-700 dark:text-white"
-                        >
-                          <path
-                            strokeLinecap="round"
-                            strokeLinejoin="round"
-                            d="M6 7h12M9 7V5a1 1 0 011-1h4a1 1 0 011 1v2m-8 0v12a2 2 0 002 2h6a2 2 0 002-2V7H8z"
-                          />
-                        </svg>
-                      </button>
                     </div>
                   )}
                 </Link>
@@ -1390,7 +1252,12 @@ function HomePageContent() {
                 <div className="mt-3 flex items-center justify-between gap-2">
                   <Link
                     href={itemHref}
-                    className="min-w-0 truncate text-xs tracking-widest uppercase"
+                    /* Wraps to two lines on a phone, truncates from one
+                       column up. Two tiles across a 390px screen leaves about
+                       19 characters, which cuts "WHITE RELAXED TEE" mid-word;
+                       at three columns and wider there is room for most names
+                       on one line and the ellipsis is the tidier failure. */
+                    className="min-w-0 text-xs tracking-widest uppercase line-clamp-2 sm:truncate"
                   >
                     {item.name ?? item.code}
                   </Link>
@@ -1722,9 +1589,11 @@ function HomePageContent() {
             </label>
           </div>
 
-          {/* Placeholder toggle — not wired to a real feature yet. Reserves
-              the spot for the AI photo-polish feature that's on hold
-              pending a paid image-generation API. */}
+          {/* AI clean-up of the photos above into product shots, on top of
+              the cut-out — see app/photoPipeline.ts. Free within
+              Cloudflare's daily allowance; when it can't run, the piece
+              keeps its plain cut-out, and the original is always kept so
+              the item page can switch back to it. */}
           <label className="flex items-center justify-between text-xs tracking-widest text-black/60 dark:text-white/60">
             ENHANCE PHOTOS
             <input

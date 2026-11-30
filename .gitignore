@@ -53,3 +53,7 @@ AGENTS.md
 
 # Scratch deliverables, not part of the app
 /app/Claude outputs/
+# …and the same folder wherever else it turns up. The rule above is anchored to
+# /app/, so a "Claude outputs" folder at the repo root (which is where it
+# actually lands now) was unignored and would go up with the next `git add .`.
+Claude outputs/

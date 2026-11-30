@@ -1015,7 +1015,11 @@ export const analyzeItem = action({
     const wantsFragranceProfile =
       item.category === "ACCESSORIES" && item.subcategory === "FRAGRANCES"
 
-    const imageResponse = await fetch(item.frontImageUrl)
+    // The plain cut-out when the photo on show is an AI clean-up (see
+    // convex/enhance.ts). The clean-up redraws the piece under studio light,
+    // and its colours are the model's idea of the piece; the original's are
+    // the photographed ones, and colour is most of what this reads.
+    const imageResponse = await fetch(item.frontOriginalImageUrl ?? item.frontImageUrl)
     const contentType = imageResponse.headers.get("content-type") || "image/jpeg"
     const buffer = await imageResponse.arrayBuffer()
     const base64Image = Buffer.from(buffer).toString("base64")

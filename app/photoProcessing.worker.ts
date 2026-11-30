@@ -22,8 +22,25 @@
 // createImageBitmap, fetch, and navigator.gpu/navigator.hardwareConcurrency
 // — all available in a worker's global scope, so no code here needs any
 // window/document-only API.
+//
+// Three jobs come through here (see app/photoPipeline.ts for the callers):
+//
+//   process  a new photo: cut-out, free colour clean-up, resize, edges, crop —
+//            and, when the AI clean-up is on, the small copy it's sent
+//   finish   the AI's cleaned-up picture: cut out and framed like any other
+//   prepare  an already-saved cut-out, turned into that small copy, for
+//            cleaning up a piece that's already in the closet
 
 import { removeBackground } from "@imgly/background-removal"
+import {
+  AI_INPUT_MAX_SIDE,
+  type Backdrop,
+  aiOutputSize,
+  applyWhiteBalance,
+  estimateWhiteBalance,
+  fitWithin,
+  unsharpMask,
+} from "./photoMath"
 
 // Same idea as the resize/edge-cleanup/crop helpers that used to live
 // directly in app/page.tsx and app/item/[id]/page.tsx — identical logic,
@@ -163,22 +180,149 @@ async function cropToContent(blob: Blob, paddingPercent = 0.12): Promise<Blob> {
   return await cropCanvas.convertToBlob({ type: "image/png" })
 }
 
-// Each incoming message is { file, publicPath } (see runInWorker() in
-// app/page.tsx / app/item/[id]/page.tsx, which creates a fresh worker per
-// upload — so there's never more than one job in flight on a given worker
-// instance, and no request-id bookkeeping is needed here). Posts back
-// either { blob } on success or { error } on failure.
+async function readPixels(blob: Blob): Promise<ImageData> {
+  const bitmap = await createImageBitmap(blob)
+  const canvas = new OffscreenCanvas(bitmap.width, bitmap.height)
+  const ctx = canvas.getContext("2d", { willReadFrequently: true }) as OffscreenCanvasRenderingContext2D
+  ctx.drawImage(bitmap, 0, 0)
+  bitmap.close()
+  return ctx.getImageData(0, 0, canvas.width, canvas.height)
+}
+
+// A small copy of the photo as taken, kept for the white balance: background
+// removal is about to throw away the surroundings, and the surroundings are
+// where the colour of the light shows.
+async function surroundings(file: Blob): Promise<{ data: Uint8ClampedArray; width: number; height: number }> {
+  const bitmap = await createImageBitmap(file)
+  const { width, height } = fitWithin(bitmap.width, bitmap.height, 256)
+  const canvas = new OffscreenCanvas(width, height)
+  const ctx = canvas.getContext("2d", { willReadFrequently: true }) as OffscreenCanvasRenderingContext2D
+  ctx.drawImage(bitmap, 0, 0, width, height)
+  bitmap.close()
+  return { data: ctx.getImageData(0, 0, width, height).data, width, height }
+}
+
+// The free colour pass: white balance (only when the photo proves there's a
+// cast to remove — see estimateWhiteBalance in ./photoMath) and a light,
+// edge-aware sharpen. Runs before the edges are hardened, so the sharpen's
+// alpha weighting still sees the soft edge it's designed around.
+async function colourCleanup(
+  cutout: Blob,
+  original: { data: Uint8ClampedArray; width: number; height: number }
+): Promise<Blob> {
+  const image = await readPixels(cutout)
+  const verdict = estimateWhiteBalance(original.data, original.width, original.height, image.data)
+  if (verdict.kind === "CORRECT") applyWhiteBalance(image.data, verdict.balance.gains)
+  unsharpMask(image.data, image.width, image.height)
+  const canvas = new OffscreenCanvas(image.width, image.height)
+  const ctx = canvas.getContext("2d") as OffscreenCanvasRenderingContext2D
+  ctx.putImageData(image, 0, 0)
+  return await canvas.convertToBlob({ type: "image/png" })
+}
+
+// How much of the framed picture is the piece, and its shape. Every cut-out
+// is framed the same way (cropToContent), so two pictures of the same piece
+// should agree on both — which is how a cleaned-up picture that didn't cut
+// out properly gets caught before it's saved. See app/photoPipeline.ts.
+async function measure(blob: Blob): Promise<{ coverage: number; aspect: number }> {
+  const image = await readPixels(blob)
+  let opaque = 0
+  for (let i = 3; i < image.data.length; i += 4) if (image.data[i] > 0) opaque++
+  return { coverage: opaque / (image.width * image.height), aspect: image.width / image.height }
+}
+
+// What the AI clean-up is sent: the finished cut-out on a plain backdrop,
+// under 512px on both sides (the model's limit for input images).
+//
+// The backdrop is chosen against the piece, because the picture that comes
+// back has to go through background removal again, and that needs contrast.
+// A white tee on white is close to invisible to it — the commonest piece of
+// clothing there is, on the commonest product background there is. So light
+// pieces go on mid-grey and everything else on white. The final picture is a
+// cut-out either way, so the backdrop never shows.
+async function makeAiInput(cutout: Blob): Promise<{
+  blob: Blob
+  backdrop: Backdrop
+  outWidth: number
+  outHeight: number
+}> {
+  const pixels = await readPixels(cutout)
+  let total = 0
+  let count = 0
+  for (let i = 0; i < pixels.data.length; i += 4) {
+    if (pixels.data[i + 3] < 250) continue
+    // Rec. 709 luma on the 0–1 encoded values — a coarse "is this a light
+    // piece" reading, which is all the choice needs.
+    total += (0.2126 * pixels.data[i] + 0.7152 * pixels.data[i + 1] + 0.0722 * pixels.data[i + 2]) / 255
+    count++
+  }
+  const light = count > 0 && total / count > 0.62
+  const backdrop: Backdrop = light ? "GREY" : "WHITE"
+
+  const { width, height } = fitWithin(pixels.width, pixels.height, AI_INPUT_MAX_SIDE)
+  const canvas = new OffscreenCanvas(width, height)
+  const ctx = canvas.getContext("2d") as OffscreenCanvasRenderingContext2D
+  ctx.fillStyle = light ? "#8c8c8c" : "#ffffff"
+  ctx.fillRect(0, 0, width, height)
+  ctx.imageSmoothingQuality = "high"
+  const bitmap = await createImageBitmap(cutout)
+  ctx.drawImage(bitmap, 0, 0, width, height)
+  bitmap.close()
+  // JPEG: Convex byte arguments have to stay under 1MB, and at this size a
+  // high-quality JPEG is a tenth of that with nothing visible lost.
+  const blob = await canvas.convertToBlob({ type: "image/jpeg", quality: 0.95 })
+  const out = aiOutputSize(width, height)
+  return { blob, backdrop, outWidth: out.width, outHeight: out.height }
+}
+
+type Request =
+  | { task?: "process"; file: Blob; publicPath: string; prepareAiInput?: boolean }
+  | { task: "finish"; file: Blob; publicPath: string }
+  | { task: "prepare"; file: Blob }
+
+// Each worker handles one request (see runPhotoTask in app/photoPipeline.ts,
+// which creates a fresh worker per job — so there's never more than one job in
+// flight on a given worker instance, and no request-id bookkeeping is needed
+// here). Posts back the result, or { error } on failure.
 self.onmessage = async (event: MessageEvent) => {
-  const { file, publicPath } = event.data as { file: File; publicPath: string }
+  const request = event.data as Request
   try {
-    const removedBgBlob = await removeBackground(file, {
-      publicPath,
+    if (request.task === "prepare") {
+      self.postMessage({
+        aiInput: await makeAiInput(request.file),
+        shape: await measure(request.file),
+      })
+      return
+    }
+
+    if (request.task === "finish") {
+      // The model's picture was lit as a product shot already, so it skips
+      // the colour pass: white-balancing it again would correct a correction.
+      const removedBgBlob = await removeBackground(request.file, {
+        publicPath: request.publicPath,
+        output: { format: "image/png" },
+      })
+      const resizedBlob = await resizeImage(removedBgBlob)
+      const hardenedBlob = await hardenAlphaEdges(resizedBlob)
+      const finalBlob = await cropToContent(hardenedBlob)
+      self.postMessage({ blob: finalBlob, shape: await measure(finalBlob) })
+      return
+    }
+
+    const original = await surroundings(request.file)
+    const removedBgBlob = await removeBackground(request.file, {
+      publicPath: request.publicPath,
       output: { format: "image/png" },
     })
     const resizedBlob = await resizeImage(removedBgBlob)
-    const hardenedBlob = await hardenAlphaEdges(resizedBlob)
+    const cleanedBlob = await colourCleanup(resizedBlob, original)
+    const hardenedBlob = await hardenAlphaEdges(cleanedBlob)
     const finalBlob = await cropToContent(hardenedBlob)
-    self.postMessage({ blob: finalBlob })
+    self.postMessage({
+      blob: finalBlob,
+      shape: await measure(finalBlob),
+      aiInput: request.prepareAiInput ? await makeAiInput(finalBlob) : undefined,
+    })
   } catch (err) {
     self.postMessage({ error: err instanceof Error ? err.message : String(err) })
   }

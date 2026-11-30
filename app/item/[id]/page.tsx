@@ -6,45 +6,87 @@ import { useParams, useRouter, useSearchParams } from "next/navigation"
 import { useAction, useMutation, useQuery } from "convex/react"
 import { api } from "@/convex/_generated/api"
 import { Id } from "@/convex/_generated/dataModel"
+import { enhanceSavedPhoto, processPhoto } from "../../photoPipeline"
 
-// Background removal + resize/edge-cleanup/crop all run inside
-// app/photoProcessing.worker.ts — a dedicated Web Worker — via runInWorker()
-// below, rather than here on the main thread. That's not just about
-// reaching self-hosted assets (see BG_REMOVAL_PUBLIC_PATH): the
-// @imgly/background-removal library blocks the calling thread by default no
-// matter where it's called from — its own worker-proxying option only
-// kicks in when device is "gpu" AND the browser supports WebGPU (confirmed
-// by reading the library's source). On CPU it's always synchronous. Running
-// the whole pipeline inside our own worker is what actually keeps this page
-// clickable and its animations running throughout every upload, regardless
-// of GPU/WebGPU support. See the worker file for the full explanation and
-// the ported resize/edge-cleanup/crop logic. Kept in sync with the same
-// constant/helper in app/page.tsx since there's no shared utils module yet.
-const BG_REMOVAL_PUBLIC_PATH = "/bg-removal/"
+// Photo processing — background removal, the free colour clean-up, framing,
+// and the optional AI clean-up — lives in app/photoPipeline.ts, shared with
+// the closet's Add Item form.
 
-// Spins up a fresh worker per call (rather than one shared worker) so it
-// can never cross-talk with another upload's postMessage response. Worker
-// start-up cost is negligible next to the multi-second model inference
-// it's about to run. Kept in sync with the same helper in app/page.tsx.
-function runInWorker(file: File, publicPath: string): Promise<Blob> {
-  return new Promise((resolve, reject) => {
-    const worker = new Worker(new URL("../../photoProcessing.worker.ts", import.meta.url), {
-      type: "module",
-    })
-    worker.onmessage = (event: MessageEvent) => {
-      worker.terminate()
-      if (event.data?.error) {
-        reject(new Error(event.data.error))
-      } else {
-        resolve(event.data.blob as Blob)
-      }
-    }
-    worker.onerror = (event: ErrorEvent) => {
-      worker.terminate()
-      reject(event.error ?? new Error(event.message))
-    }
-    worker.postMessage({ file, publicPath })
-  })
+type PhotoSide = "front" | "back"
+
+// Under each saved photo in the edit menu: make an AI clean-up of it, or —
+// once there is one — switch between it and the original, or redo it. These
+// act straight away rather than on SAVE: they work on the photo that's
+// already saved, both versions are always kept, and any of them can be
+// undone from right here. The segmented control is the same one as the
+// sizing page's IN / LB · CM / KG switch.
+function PhotoVersionControls({
+  version,
+  busy,
+  error,
+  onEnhance,
+  onShow,
+}: {
+  version: "ORIGINAL" | "ENHANCED" | null
+  busy: boolean
+  error: string | null
+  onEnhance: () => void
+  onShow: (version: "ORIGINAL" | "ENHANCED") => void
+}) {
+  return (
+    <div className="flex flex-col gap-1.5 text-[10px] tracking-widest">
+      {version === null ? (
+        <button
+          type="button"
+          onClick={onEnhance}
+          disabled={busy}
+          className="self-start text-black/60 underline-offset-4 transition-colors duration-200 hover:text-black hover:underline disabled:no-underline disabled:opacity-50 dark:text-white/60 dark:hover:text-white"
+        >
+          {busy ? "ENHANCING…" : "ENHANCE PHOTO"}
+        </button>
+      ) : (
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5">
+          <div
+            role="group"
+            aria-label="Photo version"
+            className="flex overflow-hidden rounded-md border border-black/10 dark:border-white/10"
+          >
+            {(["ORIGINAL", "ENHANCED"] as const).map((option) => (
+              <button
+                key={option}
+                type="button"
+                aria-pressed={version === option}
+                disabled={busy}
+                onClick={() => {
+                  if (version !== option) onShow(option)
+                }}
+                className={`px-2.5 py-1 transition-colors duration-200 ${
+                  version === option
+                    ? "bg-black text-white dark:bg-white dark:text-black"
+                    : "text-black/50 hover:text-black disabled:opacity-50 dark:text-white/50 dark:hover:text-white"
+                }`}
+              >
+                {option}
+              </button>
+            ))}
+          </div>
+          <button
+            type="button"
+            onClick={onEnhance}
+            disabled={busy}
+            className="text-black/50 transition-colors duration-200 hover:text-black disabled:opacity-50 dark:text-white/50 dark:hover:text-white"
+          >
+            {busy ? "ENHANCING…" : "REDO"}
+          </button>
+        </div>
+      )}
+      {error && (
+        <p role="alert" className="leading-relaxed tracking-normal text-red-500 dark:text-red-400">
+          {error}
+        </p>
+      )}
+    </div>
+  )
 }
 
 // Display-only rename — keep in sync with the same mapping in app/page.tsx.
@@ -630,6 +672,9 @@ function ItemDetailPageContent() {
   const deleteItem = useMutation(api.items.deleteItem)
   const updateItem = useMutation(api.items.updateItem)
   const generateUploadUrl = useMutation(api.items.generateUploadUrl)
+  const enhancePhoto = useAction(api.enhance.enhancePhoto)
+  const setEnhancedPhoto = useMutation(api.items.setEnhancedPhoto)
+  const showPhotoVersion = useMutation(api.items.showPhotoVersion)
   const [isAnalyzing, setIsAnalyzing] = useState(false)
   const [showDeleteConfirm, setShowDeleteConfirm] = useState(false)
   const [isDeleting, setIsDeleting] = useState(false)
@@ -672,6 +717,13 @@ function ItemDetailPageContent() {
   const [editNotesMiddle, setEditNotesMiddle] = useState("")
   const [editNotesBase, setEditNotesBase] = useState("")
   const [isSavingEdit, setIsSavingEdit] = useState(false)
+  // Whether newly chosen photos get the AI clean-up on SAVE — the edit menu's
+  // twin of ENHANCE PHOTOS in the Add Item form, and on by default like it.
+  const [editEnhance, setEditEnhance] = useState(true)
+  // The per-photo controls under each preview act straight away rather than
+  // on SAVE (see PhotoVersionControls), so each side tracks its own work.
+  const [photoBusy, setPhotoBusy] = useState<Record<PhotoSide, boolean>>({ front: false, back: false })
+  const [photoError, setPhotoError] = useState<Record<PhotoSide, string | null>>({ front: null, back: null })
 
   // While the real item is still loading, fall back to the image URL passed
   // in from the grid tile so the shared-element morph has something to
@@ -804,6 +856,8 @@ function ItemDetailPageContent() {
     setEditNotesBase((item.fragranceNotes?.base ?? []).join(", "))
     setEditFrontImageFile(null)
     setEditBackImageFile(null)
+    setEditEnhance(true)
+    setPhotoError({ front: null, back: null })
     setShowEditForm(true)
   }
 
@@ -843,22 +897,49 @@ function ItemDetailPageContent() {
     }
   }
 
-  // Uploads a photo and returns the FINAL, processed storage id. Same
-  // client-side pipeline as app/page.tsx's uploadPhoto — see the longer
-  // comment there for why self-hosting the background-removal assets (not
-  // moving the work server-side) is what actually fixes the freeze.
-  async function uploadPhoto(file: File): Promise<any> {
-    const finalBlob = await runInWorker(file, `${window.location.origin}${BG_REMOVAL_PUBLIC_PATH}`)
+  // Cleans up the photo that's already saved on one side, from its plain
+  // original when it has one — a second clean-up starts from the real photo,
+  // never from the first clean-up's output — and puts the result on show.
+  async function handleEnhanceSaved(side: PhotoSide) {
+    if (!item) return
+    const source =
+      side === "front"
+        ? (item.frontOriginalImageUrl ?? item.frontImageUrl)
+        : (item.backOriginalImageUrl ?? item.backImageUrl)
+    if (!source) return
+    setPhotoBusy((prev) => ({ ...prev, [side]: true }))
+    setPhotoError((prev) => ({ ...prev, [side]: null }))
+    try {
+      const enhancedImageId = await enhanceSavedPhoto(source, {
+        category: editCategory,
+        subcategory: editSubcategory,
+        enhancePhoto,
+        generateUploadUrl,
+      })
+      await setEnhancedPhoto({ id, side, enhancedImageId })
+    } catch (err) {
+      // Read the message out before the updater closes over it: capturing a
+      // catch binding inside a closure trips an invariant in the React
+      // Compiler, which then skips linting this whole component.
+      const message = err instanceof Error ? err.message : String(err)
+      setPhotoError((prev) => ({ ...prev, [side]: message }))
+    }
+    // After the try rather than in a finally: the catch above never rethrows,
+    // so this always runs, and the React Compiler can't yet handle finally.
+    setPhotoBusy((prev) => ({ ...prev, [side]: false }))
+  }
 
-    const uploadUrl = await generateUploadUrl()
-    const result = await fetch(uploadUrl, {
-      method: "POST",
-      headers: { "Content-Type": "image/png" },
-      body: finalBlob,
-    })
-    const { storageId } = await result.json()
-
-    return storageId
+  async function handleShowVersion(side: PhotoSide, version: "ORIGINAL" | "ENHANCED") {
+    setPhotoError((prev) => ({ ...prev, [side]: null }))
+    try {
+      await showPhotoVersion({ id, side, version })
+    } catch (err) {
+      // Read the message out before the updater closes over it: capturing a
+      // catch binding inside a closure trips an invariant in the React
+      // Compiler, which then skips linting this whole component.
+      const message = err instanceof Error ? err.message : String(err)
+      setPhotoError((prev) => ({ ...prev, [side]: message }))
+    }
   }
 
   // Splits a comma-separated note field into clean note names, dropping empty
@@ -886,8 +967,15 @@ function ItemDetailPageContent() {
 
     setIsSavingEdit(true)
     try {
-      const frontImageId = editFrontImageFile ? await uploadPhoto(editFrontImageFile) : undefined
-      const backImageId = editBackImageFile ? await uploadPhoto(editBackImageFile) : undefined
+      const photoOptions = {
+        enhance: editEnhance,
+        category: editCategory,
+        subcategory: editSubcategory,
+        enhancePhoto,
+        generateUploadUrl,
+      }
+      const front = editFrontImageFile ? await processPhoto(editFrontImageFile, photoOptions) : undefined
+      const back = editBackImageFile ? await processPhoto(editBackImageFile, photoOptions) : undefined
 
       await updateItem({
         id,
@@ -896,8 +984,12 @@ function ItemDetailPageContent() {
         name: editName || undefined,
         colors: editColors.length > 0 ? editColors : undefined,
         colorShade: editColorShade || undefined,
-        frontImageId,
-        backImageId,
+        frontImageId: front?.imageId,
+        backImageId: back?.imageId,
+        frontOriginalImageId: front?.originalImageId,
+        frontEnhancedImageId: front?.enhancedImageId,
+        backOriginalImageId: back?.originalImageId,
+        backEnhancedImageId: back?.enhancedImageId,
         materialHint: editMaterialHint || undefined,
         silhouetteHint: editSilhouetteHint || undefined,
         itemValue: editItemValue || undefined,
@@ -1590,7 +1682,8 @@ function ItemDetailPageContent() {
 
             <div className="flex flex-col gap-5">
               <div className="flex gap-3">
-                <label className="flex min-w-0 flex-1 flex-col gap-1 text-xs tracking-widest text-black/60 dark:text-white/60">
+                <div className="flex min-w-0 flex-1 flex-col gap-2">
+                <label className="flex flex-col gap-1 text-xs tracking-widest text-black/60 dark:text-white/60">
                   PHOTO (FRONT)
                   {editFrontPreviewUrl ? (
                     <img
@@ -1616,8 +1709,19 @@ function ItemDetailPageContent() {
                     className="w-full text-xs"
                   />
                 </label>
+                {!editFrontImageFile && item?.frontImageUrl && (
+                  <PhotoVersionControls
+                    version={item.frontPhotoVersion}
+                    busy={photoBusy.front}
+                    error={photoError.front}
+                    onEnhance={() => handleEnhanceSaved("front")}
+                    onShow={(version) => handleShowVersion("front", version)}
+                  />
+                )}
+                </div>
 
-                <label className="flex min-w-0 flex-1 flex-col gap-1 text-xs tracking-widest text-black/60 dark:text-white/60">
+                <div className="flex min-w-0 flex-1 flex-col gap-2">
+                <label className="flex flex-col gap-1 text-xs tracking-widest text-black/60 dark:text-white/60">
                   PHOTO (BACK, OPTIONAL)
                   {editBackPreviewUrl ? (
                     <img
@@ -1641,7 +1745,40 @@ function ItemDetailPageContent() {
                     className="w-full text-xs"
                   />
                 </label>
+                {!editBackImageFile && item?.backImageUrl && (
+                  <PhotoVersionControls
+                    version={item.backPhotoVersion}
+                    busy={photoBusy.back}
+                    error={photoError.back}
+                    onEnhance={() => handleEnhanceSaved("back")}
+                    onShow={(version) => handleShowVersion("back", version)}
+                  />
+                )}
+                </div>
               </div>
+
+              {/* Only when there's a new photo for it to apply to. Same pill
+                  switch as FLIP IMAGE above. */}
+              {(editFrontImageFile || editBackImageFile) && (
+                <label className="flex items-center justify-between text-xs tracking-widest text-black/60 dark:text-white/60">
+                  ENHANCE NEW PHOTOS
+                  <button
+                    type="button"
+                    role="switch"
+                    aria-checked={editEnhance}
+                    onClick={() => setEditEnhance((prev) => !prev)}
+                    className={`relative h-5 w-9 shrink-0 rounded-full transition-colors duration-200 ${
+                      editEnhance ? "bg-black dark:bg-white" : "bg-black/15 dark:bg-white/15"
+                    }`}
+                  >
+                    <span
+                      className={`absolute top-0.5 left-0.5 h-4 w-4 rounded-full bg-white shadow-sm transition-transform duration-200 dark:bg-neutral-900 ${
+                        editEnhance ? "translate-x-4" : "translate-x-0"
+                      }`}
+                    />
+                  </button>
+                </label>
+              )}
 
               <details className="group/info text-xs tracking-widest text-black/60 dark:text-white/60">
                 <summary className="flex cursor-pointer list-none items-center gap-2 [&::-webkit-details-marker]:hidden">
