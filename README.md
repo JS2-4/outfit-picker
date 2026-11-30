@@ -1,4 +1,4 @@
-# Outfit Picker
+# Wardrober
 
 A digital closet. Photograph each item of clothing you own, and the app removes
 the background, catalogues the piece, and helps you assemble and rate outfits
@@ -28,6 +28,7 @@ Built with Next.js, Convex and the Anthropic API.
 | Backend | Convex — schema, queries, mutations, actions, file storage |
 | AI | Anthropic API (Claude), with server-side web search for grounding |
 | Images | `@imgly/background-removal` in a Web Worker |
+| Photo clean-up | Cloudflare Workers AI (FLUX.2 [klein]), optional |
 
 ## Notes on a few decisions
 
@@ -57,19 +58,46 @@ npx convex dev     # first run creates a deployment and writes .env.local
 npm run dev        # in a second terminal
 ```
 
-Set the Anthropic key on the Convex deployment (it is read server-side and
-never reaches the browser):
+Set the API keys on the Convex deployment (they are read server-side and never
+reach the browser):
 
 ```bash
 npx convex env set ANTHROPIC_API_KEY sk-ant-...
+# Optional, for ENHANCE PHOTOS (Cloudflare Workers AI, free daily allowance):
+npx convex env set CLOUDFLARE_ACCOUNT_ID <account id>
+npx convex env set CLOUDFLARE_API_TOKEN <token with Workers AI permission>
 ```
 
-### Background-removal assets
+### Background-removal model
 
-`@imgly/background-removal` fetches ~300MB of ONNX/WASM model chunks at
-runtime. They are cached under `public/bg-removal/` and excluded from this
-repository. On a fresh clone they are re-fetched on first use; see
-`BG_REMOVAL_PUBLIC_PATH` in `app/item/[id]/page.tsx` for how they are served.
+Photos are cut out in the browser by `@imgly/background-removal`, using about
+100MB of model files that the app serves itself from `public/bg-removal/` (see
+`BG_REMOVAL_PUBLIC_PATH` in `app/photoPipeline.ts`). They aren't in this
+repository: `scripts/fetch-bg-removal.mjs` downloads them from imgly's CDN,
+checks each file's SHA-256 and puts them in place. It runs on its own before
+`npm run dev` and `npm run build`, so a fresh clone needs network access once
+and none after that.
+
+## Deploying
+
+It deploys to Vercel as an ordinary Next.js project:
+
+1. Import the GitHub repository at [vercel.com/new](https://vercel.com/new) and
+   keep the settings Vercel detects.
+2. Add one environment variable, `NEXT_PUBLIC_CONVEX_URL`, set to the URL in
+   `.env.local`.
+3. Deploy. The build fetches the background-removal model the same way
+   `npm run build` does locally, and every push to `main` deploys again.
+
+The API keys stay on the Convex deployment; Vercel never needs them. With the
+URL from `.env.local`, the site uses the same Convex deployment as
+`npx convex dev`, so the live site and local development share one closet.
+Convex's guide to hosting on Vercel covers giving the site a production
+deployment of its own.
+
+There's no sign-in yet (see below), so anyone who finds the site can use it.
+Until there is, turn on Vercel Authentication under Settings → Deployment
+Protection with All Deployments selected, so the site only opens for you.
 
 ## Status
 

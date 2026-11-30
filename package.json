@@ -1,18 +1,18 @@
 {
-  "name": "outfit-picker",
+  "name": "wardrober",
   "version": "0.1.0",
   "private": true,
   "scripts": {
+    "predev": "node scripts/fetch-bg-removal.mjs",
     "dev": "next dev",
+    "prebuild": "node scripts/fetch-bg-removal.mjs",
     "build": "next build",
     "start": "next start",
     "lint": "eslint"
   },
   "dependencies": {
     "@imgly/background-removal": "^1.7.0",
-    "@imgly/background-removal-node": "^1.4.5",
     "convex": "^1.44.0",
-    "jimp": "^1.6.1",
     "next": "16.3.1",
     "react": "19.2.8",
     "react-dom": "19.2.8"

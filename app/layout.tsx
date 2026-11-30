@@ -59,8 +59,16 @@ const varela = Varela_Round({
 });
 
 export const metadata: Metadata = {
-  title: "Outfit Picker",
+  title: "Wardrober",
   description: "Your digital closet",
+  // Added to an iPhone's home screen, it opens full-screen like an app, under
+  // this name. The icons are app/icon.png, app/apple-icon.png and the two that
+  // app/manifest.ts lists.
+  appleWebApp: {
+    capable: true,
+    title: "Wardrober",
+    statusBarStyle: "default",
+  },
 };
 
 export default function RootLayout({ children }: LayoutProps<"/">) {
