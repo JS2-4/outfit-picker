@@ -327,4 +327,13 @@ export default defineSchema({
 
     createdAt: v.number(),
   }),
+
+  // When the closet was last backed up (EXPORT under BACKUP in the ☰ menu),
+  // so every device shows the same "LAST BACKED UP" line. One row at most,
+  // written by convex/backup.ts. The backup file itself never comes here: it
+  // goes from the browser straight to wherever you save it. Not itself part
+  // of a backup, so restoring one doesn't change it.
+  backupStatus: defineTable({
+    lastExportedAt: v.number(),
+  }),
 })

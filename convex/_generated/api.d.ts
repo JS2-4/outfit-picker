@@ -10,6 +10,7 @@
 
 import type * as analyze from "../analyze.js";
 import type * as analyzeOutfit from "../analyzeOutfit.js";
+import type * as backup from "../backup.js";
 import type * as enhance from "../enhance.js";
 import type * as fitMath from "../fitMath.js";
 import type * as items from "../items.js";
@@ -27,6 +28,7 @@ import type {
 declare const fullApi: ApiFromModules<{
   analyze: typeof analyze;
   analyzeOutfit: typeof analyzeOutfit;
+  backup: typeof backup;
   enhance: typeof enhance;
   fitMath: typeof fitMath;
   items: typeof items;
