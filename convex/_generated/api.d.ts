@@ -8,9 +8,11 @@
  * @module
  */
 
+import type * as ai from "../ai.js";
 import type * as analyze from "../analyze.js";
 import type * as analyzeOutfit from "../analyzeOutfit.js";
 import type * as backup from "../backup.js";
+import type * as device from "../device.js";
 import type * as enhance from "../enhance.js";
 import type * as fitMath from "../fitMath.js";
 import type * as items from "../items.js";
@@ -26,9 +28,11 @@ import type {
 } from "convex/server";
 
 declare const fullApi: ApiFromModules<{
+  ai: typeof ai;
   analyze: typeof analyze;
   analyzeOutfit: typeof analyzeOutfit;
   backup: typeof backup;
+  device: typeof device;
   enhance: typeof enhance;
   fitMath: typeof fitMath;
   items: typeof items;

@@ -6,6 +6,7 @@ import { useConvex } from "convex/react"
 import { ConvexError } from "convex/values"
 import { api } from "@/convex/_generated/api"
 import type { Id } from "@/convex/_generated/dataModel"
+import { useDevice } from "@/contexts/device"
 import {
   ago,
   backupDate,
@@ -15,6 +16,7 @@ import {
   openBackup,
   restoreBackup,
   type BackupCounts,
+  type ExportPage,
   type ExportProgress,
   type OpenedBackup,
   type RestoreProgress,
@@ -93,6 +95,8 @@ async function saveFile(file: File): Promise<boolean> {
  */
 export function BackupControls({ open }: { open: boolean }) {
   const convex = useConvex()
+  // The backup is of this device's closet (convex/backup.ts).
+  const device = useDevice()
   const fileRef = useRef<HTMLInputElement>(null)
   // undefined until the server has answered.
   const [lastExportedAt, setLastExportedAt] = useState<number | null | undefined>(undefined)
@@ -105,9 +109,9 @@ export function BackupControls({ open }: { open: boolean }) {
   // Asked each time the menu opens rather than kept live, so a page that
   // never opens the menu never asks.
   useEffect(() => {
-    if (!open) return
+    if (!open || !device) return
     let current = true
-    convex.query(api.backup.backupInfo, {}).then(
+    convex.query(api.backup.backupInfo, { device }).then(
       (info) => {
         if (current) setLastExportedAt(info.lastExportedAt)
       },
@@ -118,7 +122,7 @@ export function BackupControls({ open }: { open: boolean }) {
     return () => {
       current = false
     }
-  }, [open, convex])
+  }, [open, convex, device])
 
   // ESC closes the restore summary before it reaches the menu's own handler,
   // which would otherwise close the menu underneath and leave this open.
@@ -141,18 +145,23 @@ export function BackupControls({ open }: { open: boolean }) {
     return () => clearTimeout(timer)
   }, [note])
 
-  const busy = work !== null
+  const busy = work !== null || device === null
 
   async function exportNow() {
+    if (!device) return
     setNote(null)
     setReady(null)
     setWork(exportStatus({ step: "reading" }))
     try {
       const result = await createBackup(
         {
-          tables: async () => (await convex.query(api.backup.backupInfo, {})).tables,
-          page: (table, cursor) =>
-            convex.query(api.backup.exportPage, { table, paginationOpts: { numItems: 100, cursor } }),
+          tables: async () => (await convex.query(api.backup.backupInfo, { device })).tables,
+          page: async (table, cursor) =>
+            (await convex.query(api.backup.exportPage, {
+              device,
+              table,
+              paginationOpts: { numItems: 100, cursor },
+            })) as ExportPage,
           download: async (url) => {
             const response = await fetch(url)
             if (!response.ok) throw new Error(`HTTP ${response.status}`)
@@ -169,13 +178,13 @@ export function BackupControls({ open }: { open: boolean }) {
   }
 
   async function saveNow() {
-    if (!ready) return
+    if (!ready || !device) return
     const saved = await saveFile(ready.file)
     if (!saved) return
     setReady(null)
     setNote({ text: "BACKUP SAVED", error: false })
     try {
-      await convex.mutation(api.backup.recordExport, {})
+      await convex.mutation(api.backup.recordExport, { device })
       setLastExportedAt(Date.now())
     } catch {
       // The file is saved either way; only the date line is behind.
@@ -184,7 +193,7 @@ export function BackupControls({ open }: { open: boolean }) {
 
   async function pick(file: File | undefined) {
     if (fileRef.current) fileRef.current.value = "" // so the same file can be picked again
-    if (!file) return
+    if (!file || !device) return
     setNote(null)
     setWork("CHECKING BACKUP…")
     try {
@@ -193,7 +202,7 @@ export function BackupControls({ open }: { open: boolean }) {
       )
       let current: BackupCounts | null = null
       try {
-        const counts = await convex.query(api.backup.currentCounts, {})
+        const counts = await convex.query(api.backup.currentCounts, { device })
         const of = (table: string) => counts.find((c) => c.table === table)
         current = {
           pieces: of("items")?.count ?? 0,
@@ -215,7 +224,7 @@ export function BackupControls({ open }: { open: boolean }) {
   }
 
   async function restoreNow() {
-    if (!pending || !confirmed || busy) return
+    if (!pending || !confirmed || busy || !device) return
     setNote(null)
     setWork(restoreStatus({ step: "uploading", done: 0, total: pending.backup.photos.size }))
     try {
@@ -223,7 +232,7 @@ export function BackupControls({ open }: { open: boolean }) {
         pending.backup,
         {
           upload: async (photo) => {
-            const uploadUrl = await convex.mutation(api.items.generateUploadUrl, {})
+            const uploadUrl = await convex.mutation(api.items.generateUploadUrl, { device })
             const response = await fetch(uploadUrl, {
               method: "POST",
               headers: { "Content-Type": photo.type || "application/octet-stream" },
@@ -235,11 +244,15 @@ export function BackupControls({ open }: { open: boolean }) {
           },
           restore: (args) =>
             convex.mutation(api.backup.restoreBackup, {
+              device,
               tables: args.tables,
               files: args.files.map(({ from, to }) => ({ from, to: to as Id<"_storage"> })),
             }),
           discard: (storageIds) =>
-            convex.mutation(api.backup.discardUploads, { storageIds: storageIds as Id<"_storage">[] }),
+            convex.mutation(api.backup.discardUploads, {
+              device,
+              storageIds: storageIds as Id<"_storage">[],
+            }),
         },
         (progress) => setWork(restoreStatus(progress))
       )

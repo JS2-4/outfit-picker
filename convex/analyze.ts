@@ -3,6 +3,7 @@
 import { action } from "./_generated/server"
 import { v } from "convex/values"
 import { api, internal } from "./_generated/api"
+import { requireAi } from "./ai"
 
 const MODEL = "claude-haiku-4-5-20251001"
 
@@ -972,9 +973,11 @@ function resolveFragranceProfile(candidate: any): {
 }
 
 export const analyzeItem = action({
-  args: { id: v.id("items") },
+  args: { device: v.string(), id: v.id("items") },
   handler: async (ctx, args) => {
-    const item = await ctx.runQuery(api.items.getItem, { id: args.id })
+    await requireAi(ctx, args.device)
+    // getItem only finds the piece for its own device.
+    const item = await ctx.runQuery(api.items.getItem, { device: args.device, id: args.id })
     if (!item || !item.frontImageUrl) {
       throw new Error("This item has no front photo to analyze")
     }

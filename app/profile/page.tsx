@@ -3,7 +3,7 @@
 import { Suspense, useEffect, useState } from "react"
 import { useSearchParams } from "next/navigation"
 import Link from "next/link"
-import { useAction, useMutation, useQuery } from "convex/react"
+import { useAi, useDeviceAction, useDeviceMutation, useDeviceQuery } from "@/contexts/device"
 import { api } from "@/convex/_generated/api"
 import { MenuPanel } from "@/components/MenuPanel"
 
@@ -55,10 +55,11 @@ function HomePageContent() {
     }
   }, [categoryParam])
 
-  const items = useQuery(api.items.getAllItems)
-  const createItem = useMutation(api.items.createItem)
-  const generateUploadUrl = useMutation(api.items.generateUploadUrl)
-  const analyzeItem = useAction(api.analyze.analyzeItem)
+  const items = useDeviceQuery(api.items.getAllItems)
+  const createItem = useDeviceMutation(api.items.createItem)
+  const generateUploadUrl = useDeviceMutation(api.items.generateUploadUrl)
+  const analyzeItem = useDeviceAction(api.analyze.analyzeItem)
+  const ai = useAi()
 
   const visibleItems = (items ?? []).filter(
     (item) => item.category === activeCategory
@@ -103,7 +104,7 @@ function HomePageContent() {
       setShowAddForm(false)
 
       // Kick off AI analysis in the background — don't make the user wait for it
-      if (frontImageId) {
+      if (frontImageId && ai.on) {
         analyzeItem({ id: newItemId }).catch((err) => {
           console.error("Analysis failed:", err)
         })

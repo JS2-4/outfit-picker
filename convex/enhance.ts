@@ -1,6 +1,7 @@
 import { action, internalMutation } from "./_generated/server"
 import { internal } from "./_generated/api"
 import { v } from "convex/values"
+import { requireAi } from "./ai"
 
 // The AI half of ENHANCE PHOTOS: turns a cut-out of a piece into a clean
 // product photo with Cloudflare Workers AI. The rest of the pipeline — the
@@ -193,6 +194,7 @@ export function decodeBase64(base64: string): Uint8Array<ArrayBuffer> {
 
 export const enhancePhoto = action({
   args: {
+    device: v.string(),
     // The cut-out on its backdrop, under 512px on both sides, as JPEG or PNG.
     // Convex byte values must stay under 1MB, which a 504px JPEG does easily.
     image: v.bytes(),
@@ -204,6 +206,7 @@ export const enhancePhoto = action({
   },
   returns: v.object({ url: v.string() }),
   handler: async (ctx, args): Promise<{ url: string }> => {
+    await requireAi(ctx, args.device)
     const accountId = process.env.CLOUDFLARE_ACCOUNT_ID
     const token = process.env.CLOUDFLARE_API_TOKEN
     if (!accountId || !token) {

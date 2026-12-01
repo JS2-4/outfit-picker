@@ -1,4 +1,4 @@
-import { mutation } from "./_generated/server"
+import { internalMutation } from "./_generated/server"
 
 // ============================================================
 // TEMPORARY — one-time migration. Run this once from a terminal
@@ -8,7 +8,9 @@ import { mutation } from "./_generated/server"
 // tagged with the old "JACKETS" category so it shows up under
 // the renamed "OUTERWEAR" tab instead of silently disappearing.
 // ============================================================
-export const renameJacketsToOuterwear = mutation({
+// Internal, so it can only be run from a terminal or the Convex dashboard: it
+// changes every closet, not just the caller's.
+export const renameJacketsToOuterwear = internalMutation({
   handler: async (ctx) => {
     const items = await ctx.db.query("items").collect()
     let updated = 0

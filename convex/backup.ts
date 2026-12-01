@@ -1,13 +1,18 @@
-import { mutation, query } from "./_generated/server"
+import { mutation, query, type QueryCtx } from "./_generated/server"
 import type { Id, TableNames } from "./_generated/dataModel"
 import { paginationOptsValidator } from "convex/server"
 import { ConvexError, v } from "convex/values"
 import schema from "./schema"
+import { aiUnlocked, LIMITS, ownerOf } from "./device"
 
 // BACKUP in the ☰ menu, modelled on the finance app's: EXPORT saves the whole
 // closet into one file on your device, IMPORT puts a backup's contents back
 // in place of everything here now. This is the server half; the browser half,
 // which builds and reads the file, is app/backup.ts.
+//
+// Each device has its own closet (convex/device.ts), and a backup is of the
+// calling device's closet only. Backups don't record which device they came
+// from, so one can be restored on any device, or on another copy of the app.
 //
 // Which tables go into a backup, which of their fields hold photos, and which
 // point at other documents are all read from schema.ts rather than listed
@@ -15,9 +20,23 @@ import schema from "./schema"
 // anyone having to remember this file. A backup that quietly left something
 // out would only be noticed when it was needed.
 
-// Records when the last backup was made. Restoring a backup mustn't roll that
-// back, so it isn't part of one.
-const NOT_BACKED_UP = new Set(["backupStatus"])
+// When the last backup was made, and which devices have AI unlocked: about
+// the device rather than its closet, so not part of a backup, and left as
+// they are by a restore.
+const NOT_BACKED_UP = new Set(["backupStatus", "unlockedDevices"])
+
+// One device's documents in a table. Every backed-up table has a by_owner
+// index (schema.ts); the cast is only so one query can serve all of them.
+function ownedBy(ctx: QueryCtx, table: TableNames, owner: string) {
+  return ctx.db.query(table as "items").withIndex("by_owner", (q) => q.eq("owner", owner))
+}
+
+/** A document as it goes into a backup: without the device it belongs to. */
+function withoutOwner<D extends { owner?: string }>(doc: D): Omit<D, "owner"> {
+  const { owner, ...rest } = doc
+  void owner
+  return rest
+}
 
 // The parts of a Convex validator this file reads: enough to find every
 // document id inside a document, however deeply it's nested.
@@ -186,13 +205,17 @@ function filesIn(table: string, doc: unknown, into: Set<string>) {
 // ---------------------------------------------------------------- export
 
 export const backupInfo = query({
-  args: {},
+  args: { device: v.string() },
   returns: v.object({
     tables: v.array(v.string()),
     lastExportedAt: v.union(v.number(), v.null()),
   }),
-  handler: async (ctx) => {
-    const status = await ctx.db.query("backupStatus").first()
+  handler: async (ctx, args) => {
+    const owner = ownerOf(args.device)
+    const status = await ctx.db
+      .query("backupStatus")
+      .withIndex("by_owner", (q) => q.eq("owner", owner))
+      .first()
     return { tables: backupTables(), lastExportedAt: status?.lastExportedAt ?? null }
   },
 })
@@ -203,7 +226,7 @@ export const backupInfo = query({
  * size is read in small transactions rather than one big one.
  */
 export const exportPage = query({
-  args: { table: v.string(), paginationOpts: paginationOptsValidator },
+  args: { device: v.string(), table: v.string(), paginationOpts: paginationOptsValidator },
   returns: v.object({
     docs: v.array(v.any()),
     files: v.array(
@@ -221,8 +244,9 @@ export const exportPage = query({
     continueCursor: v.string(),
   }),
   handler: async (ctx, args) => {
+    const owner = ownerOf(args.device)
     const table = backedUpTable(args.table)
-    const page = await ctx.db.query(table).paginate(args.paginationOpts)
+    const page = await ownedBy(ctx, table, owner).paginate(args.paginationOpts)
     const ids = new Set<string>()
     for (const doc of page.page) filesIn(table, doc, ids)
     const files = []
@@ -243,7 +267,7 @@ export const exportPage = query({
       })
     }
     return {
-      docs: page.page,
+      docs: page.page.map(withoutOwner),
       files,
       missingFiles,
       isDone: page.isDone,
@@ -255,12 +279,16 @@ export const exportPage = query({
 // Called once the file has been handed to you, so every device shows when
 // the closet was last backed up.
 export const recordExport = mutation({
-  args: {},
+  args: { device: v.string() },
   returns: v.null(),
-  handler: async (ctx) => {
-    const status = await ctx.db.query("backupStatus").first()
+  handler: async (ctx, args) => {
+    const owner = ownerOf(args.device)
+    const status = await ctx.db
+      .query("backupStatus")
+      .withIndex("by_owner", (q) => q.eq("owner", owner))
+      .first()
     if (status) await ctx.db.patch("backupStatus", status._id, { lastExportedAt: Date.now() })
-    else await ctx.db.insert("backupStatus", { lastExportedAt: Date.now() })
+    else await ctx.db.insert("backupStatus", { owner, lastExportedAt: Date.now() })
     return null
   },
 })
@@ -273,15 +301,16 @@ const COUNT_CAP = 1000
 
 /** What's here now, for IMPORT's "replaces what's here now" summary. */
 export const currentCounts = query({
-  args: {},
+  args: { device: v.string() },
   returns: v.array(
     v.object({ table: v.string(), count: v.number(), more: v.boolean(), photos: v.number() })
   ),
-  handler: async (ctx) => {
+  handler: async (ctx, args) => {
+    const owner = ownerOf(args.device)
     const counts = []
     for (const name of backupTables()) {
       const table = name as TableNames
-      const docs = await ctx.db.query(table).take(COUNT_CAP + 1)
+      const docs = await ownedBy(ctx, table, owner).take(COUNT_CAP + 1)
       const photos = new Set<string>()
       for (const doc of docs.slice(0, COUNT_CAP)) filesIn(table, doc, photos)
       counts.push({
@@ -312,8 +341,9 @@ function checkDoc(table: string, doc: unknown): BackupDoc {
 }
 
 /**
- * Replaces every backed-up table with the documents in a backup, all in one
- * transaction: if anything here fails, nothing has changed. The browser
+ * Replaces this device's whole closet with the documents in a backup, all in
+ * one transaction: if anything here fails, nothing has changed. Other
+ * devices' closets aren't touched. The browser
  * uploads the backup's photos first and passes `files`, saying which new
  * upload stands in for which of the backup's photos; ids between documents
  * are re-pointed the same way as the documents go in.
@@ -324,6 +354,7 @@ function checkDoc(table: string, doc: unknown): BackupDoc {
  */
 export const restoreBackup = mutation({
   args: {
+    device: v.string(),
     tables: v.array(v.object({ table: v.string(), docs: v.array(v.any()) })),
     files: v.array(v.object({ from: v.string(), to: v.id("_storage") })),
   },
@@ -337,6 +368,7 @@ export const restoreBackup = mutation({
     droppedLinks: v.number(),
   }),
   handler: async (ctx, args) => {
+    const owner = ownerOf(args.device)
     const order = backupTables()
     const incoming = new Map<string, BackupDoc[]>()
     for (const { table, docs } of args.tables) {
@@ -345,6 +377,15 @@ export const restoreBackup = mutation({
       }
       if (incoming.has(table)) throw new ConvexError(`This backup has the "${table}" table twice`)
       incoming.set(table, docs.map((doc) => checkDoc(table, doc)))
+    }
+    // A device without AI holds a limited closet (convex/device.ts), restored
+    // or not.
+    if (!(await aiUnlocked(ctx, owner))) {
+      for (const [table, limit] of Object.entries(LIMITS)) {
+        if ((incoming.get(table)?.length ?? 0) > limit) {
+          throw new ConvexError(`This backup is bigger than a device without AI can keep (${limit} ${table === "items" ? "pieces" : "size charts"})`)
+        }
+      }
     }
 
     const uploads = new Map<string, Id<"_storage">>()
@@ -355,14 +396,14 @@ export const restoreBackup = mutation({
       uploads.set(from, to)
     }
 
-    // Everything here now goes, along with its photos. The documents go
-    // first so the backup's can take their place; the files go last, once
-    // everything else has worked.
+    // Everything in this closet now goes, along with its photos. The
+    // documents go first so the backup's can take their place; the files go
+    // last, once everything else has worked.
     const oldFiles = new Set<string>()
     for (const name of order) {
       const table = name as TableNames
       const current = []
-      for await (const doc of ctx.db.query(table)) current.push(doc)
+      for await (const doc of ownedBy(ctx, table, owner)) current.push(doc)
       for (const doc of current) {
         filesIn(table, doc, oldFiles)
         await ctx.db.delete(table, doc._id)
@@ -386,7 +427,7 @@ export const restoreBackup = mutation({
       for (const doc of docs) {
         const fields: Record<string, unknown> = {}
         for (const [field, value] of Object.entries(doc)) {
-          if (field.startsWith("_")) continue
+          if (field.startsWith("_") || field === "owner") continue
           if (known && !known.has(field)) continue
           fields[field] = value
         }
@@ -410,7 +451,7 @@ export const restoreBackup = mutation({
           skipped++
           continue
         }
-        const id = await ctx.db.insert(table, value as never)
+        const id = await ctx.db.insert(table, { ...(value as object), owner } as never)
         ids.set(doc._id, id)
         droppedLinks += dropped.count
         for (const file of files) usedFiles.add(file)
@@ -435,9 +476,11 @@ export const restoreBackup = mutation({
  * use.
  */
 export const discardUploads = mutation({
-  args: { storageIds: v.array(v.id("_storage")) },
+  args: { device: v.string(), storageIds: v.array(v.id("_storage")) },
   returns: v.number(),
   handler: async (ctx, args) => {
+    ownerOf(args.device)
+    // In use anywhere, by any device, counts.
     const inUse = new Set<string>()
     for (const name of backupTables()) {
       const table = name as TableNames

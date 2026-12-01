@@ -1,6 +1,7 @@
 import { query, mutation, internalMutation, type MutationCtx } from "./_generated/server"
 import type { Id } from "./_generated/dataModel"
 import { v } from "convex/values"
+import { checkRoom, ownerOf, owns } from "./device"
 
 // Deletes stored files, skipping repeats and anything already gone. A photo
 // side can hold the same id in two fields (the one on show is also its
@@ -24,14 +25,22 @@ function photoVersion(
 }
 
 export const generateUploadUrl = mutation({
-  handler: async (ctx) => {
+  args: { device: v.string() },
+  handler: async (ctx, args) => {
+    ownerOf(args.device)
     return await ctx.storage.generateUploadUrl()
   },
 })
 
 export const getAllItems = query({
-  handler: async (ctx) => {
-    const items = await ctx.db.query("items").order("asc").collect()
+  args: { device: v.string() },
+  handler: async (ctx, args) => {
+    const owner = ownerOf(args.device)
+    const items = await ctx.db
+      .query("items")
+      .withIndex("by_owner", (q) => q.eq("owner", owner))
+      .order("asc")
+      .collect()
     return await Promise.all(
       items.map(async (item) => ({
         ...item,
@@ -49,19 +58,19 @@ export const getAllItems = query({
 // gets inverted. An unset `favorite` reads as false, so the first press on
 // any pre-existing item turns it on.
 export const toggleFavorite = mutation({
-  args: { id: v.id("items") },
+  args: { device: v.string(), id: v.id("items") },
   handler: async (ctx, args) => {
     const item = await ctx.db.get(args.id)
-    if (!item) return
+    if (!owns(item, ownerOf(args.device))) return
     await ctx.db.patch(args.id, { favorite: !item.favorite })
   },
 })
 
 export const getItem = query({
-  args: { id: v.id("items") },
+  args: { device: v.string(), id: v.id("items") },
   handler: async (ctx, args) => {
     const item = await ctx.db.get(args.id)
-    if (!item) return null
+    if (!owns(item, ownerOf(args.device))) return null
 
     return {
       ...item,
@@ -88,6 +97,7 @@ export const getItem = query({
 
 export const createItem = mutation({
   args: {
+    device: v.string(),
     category: v.string(),
     subcategory: v.optional(v.string()),
     code: v.string(),
@@ -105,7 +115,10 @@ export const createItem = mutation({
     itemValue: v.optional(v.string()),
   },
   handler: async (ctx, args) => {
+    const owner = ownerOf(args.device)
+    await checkRoom(ctx, "items", owner)
     return await ctx.db.insert("items", {
+      owner,
       category: args.category,
       subcategory: args.subcategory,
       code: args.code,
@@ -140,6 +153,7 @@ export const createItem = mutation({
 // might still read it.
 export const updateItem = mutation({
   args: {
+    device: v.string(),
     id: v.id("items"),
     category: v.string(),
     subcategory: v.optional(v.string()),
@@ -192,7 +206,7 @@ export const updateItem = mutation({
   },
   handler: async (ctx, args) => {
     const existing = await ctx.db.get(args.id)
-    if (!existing) return
+    if (!owns(existing, ownerOf(args.device))) return
 
     // A replaced photo takes every version of the old one with it — the one
     // on show, and its original and cleaned-up versions if it had them — so
@@ -252,10 +266,10 @@ export const updateItem = mutation({
 
 // WRITE: delete an item and its uploaded photos
 export const deleteItem = mutation({
-  args: { id: v.id("items") },
+  args: { device: v.string(), id: v.id("items") },
   handler: async (ctx, args) => {
     const item = await ctx.db.get(args.id)
-    if (!item) return
+    if (!owns(item, ownerOf(args.device))) return
 
     await deleteFiles(ctx, [
       item.frontImageId,
@@ -278,15 +292,22 @@ const photoSide = v.union(v.literal("front"), v.literal("back"))
 // its original stays the original (a re-clean starts from it, never from the
 // previous clean-up) and the previous cleaned-up file is deleted.
 export const setEnhancedPhoto = mutation({
-  args: { id: v.id("items"), side: photoSide, enhancedImageId: v.id("_storage") },
+  args: {
+    device: v.string(),
+    id: v.id("items"),
+    side: photoSide,
+    enhancedImageId: v.id("_storage"),
+  },
   returns: v.null(),
   handler: async (ctx, args) => {
-    const item = await ctx.db.get("items", args.id)
+    const found = await ctx.db.get("items", args.id)
+    const item = owns(found, ownerOf(args.device)) ? found : null
     const shown = item ? (args.side === "front" ? item.frontImageId : item.backImageId) : undefined
     if (!item || !shown) {
-      // The piece was deleted, or lost that photo, while the clean-up ran.
-      // Nothing to attach it to, and nothing should be left in storage.
-      await deleteFiles(ctx, [args.enhancedImageId])
+      // The piece was deleted, or lost that photo, while the clean-up ran, so
+      // there's nothing to attach it to. The new file isn't deleted here: its
+      // id comes from the caller, and with more than one closet in storage a
+      // caller-supplied id can't be trusted to be a file of theirs.
       return null
     }
     const original =
@@ -321,11 +342,12 @@ export const showPhotoVersion = mutation({
     id: v.id("items"),
     side: photoSide,
     version: v.union(v.literal("ORIGINAL"), v.literal("ENHANCED")),
+    device: v.string(),
   },
   returns: v.null(),
   handler: async (ctx, args) => {
     const item = await ctx.db.get("items", args.id)
-    if (!item) return null
+    if (!owns(item, ownerOf(args.device))) return null
     const target =
       args.side === "front"
         ? args.version === "ORIGINAL"

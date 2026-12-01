@@ -2,7 +2,7 @@
 
 import { useEffect, useRef, useState } from "react"
 import Link from "next/link"
-import { useMutation, useQuery } from "convex/react"
+import { useDeviceMutation, useDeviceQuery } from "@/contexts/device"
 import { api } from "@/convex/_generated/api"
 import MenuPanel from "@/components/MenuPanel"
 import { HeaderActionButton, PlusIcon, TrashIcon } from "@/components/HeaderActionButton"
@@ -21,8 +21,8 @@ const sortOptions: { key: SortMode; label: string }[] = [
 ]
 
 export default function OutfitsPage() {
-  const outfits = useQuery(api.outfits.getAllOutfits)
-  const deleteOutfit = useMutation(api.outfits.deleteOutfit)
+  const outfits = useDeviceQuery(api.outfits.getAllOutfits)
+  const deleteOutfit = useDeviceMutation(api.outfits.deleteOutfit)
 
   // Header state, mirroring the closet page so the two tabs behave
   // identically — same controls, same spots, same interactions.

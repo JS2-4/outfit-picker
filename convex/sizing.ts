@@ -3,6 +3,7 @@ import { v } from "convex/values"
 import type { WithoutSystemFields } from "convex/server"
 import type { Doc } from "./_generated/dataModel"
 import { GARMENT_TYPES, assessFit } from "./fitMath"
+import { checkRoom, ownerOf, owns } from "./device"
 
 // The action that reads a chart image lives in convex/sizingRead.ts, not here.
 // It has to, and the reason is worth knowing: calling Claude means
@@ -17,8 +18,10 @@ import { GARMENT_TYPES, assessFit } from "./fitMath"
 // ---------------------------------------------------------------------------
 
 export const getBodyProfile = query({
-  handler: async (ctx) => {
-    return await ctx.db.query("bodyProfile").first()
+  args: { device: v.string() },
+  handler: async (ctx, args) => {
+    const owner = ownerOf(args.device)
+    return await ctx.db.query("bodyProfile").withIndex("by_owner", (q) => q.eq("owner", owner)).first()
   },
 })
 
@@ -31,6 +34,7 @@ export const getBodyProfile = query({
 // way to delete a tape measurement you no longer trust.
 export const saveBodyProfile = mutation({
   args: {
+    device: v.string(),
     heightCm: v.optional(v.union(v.number(), v.null())),
     weightKg: v.optional(v.union(v.number(), v.null())),
     sex: v.optional(v.union(v.string(), v.null())),
@@ -72,12 +76,16 @@ export const saveBodyProfile = mutation({
 
     // updatedAt is spread last so it is always present, which is what makes
     // this object a complete row on the insert path without a cast.
-    const existing = await ctx.db.query("bodyProfile").first()
+    const owner = ownerOf(args.device)
+    const existing = await ctx.db
+      .query("bodyProfile")
+      .withIndex("by_owner", (q) => q.eq("owner", owner))
+      .first()
     if (existing) {
       await ctx.db.patch(existing._id, { ...fields, updatedAt: Date.now() })
       return existing._id
     }
-    return await ctx.db.insert("bodyProfile", { ...fields, updatedAt: Date.now() })
+    return await ctx.db.insert("bodyProfile", { ...fields, owner, updatedAt: Date.now() })
   },
 })
 
@@ -94,10 +102,18 @@ export const listCharts = query({
   // while the toggle has been flipped but not saved. Passed in rather than
   // read off the profile so the prose in `summary` can't end up describing
   // gaps in inches while the table beside it shows centimetres.
-  args: { unitsImperial: v.optional(v.boolean()) },
+  args: { device: v.string(), unitsImperial: v.optional(v.boolean()) },
   handler: async (ctx, args) => {
-    const charts = await ctx.db.query("sizeCharts").order("desc").collect()
-    const profile = await ctx.db.query("bodyProfile").first()
+    const owner = ownerOf(args.device)
+    const charts = await ctx.db
+      .query("sizeCharts")
+      .withIndex("by_owner", (q) => q.eq("owner", owner))
+      .order("desc")
+      .collect()
+    const profile = await ctx.db
+      .query("bodyProfile")
+      .withIndex("by_owner", (q) => q.eq("owner", owner))
+      .first()
     const unitsImperial = args.unitsImperial ?? profile?.units !== "METRIC"
 
     return await Promise.all(
@@ -126,6 +142,7 @@ export const loadChart = internalQuery({
 
 export const createChart = mutation({
   args: {
+    device: v.string(),
     garmentType: v.string(),
     imageId: v.id("_storage"),
     label: v.optional(v.string()),
@@ -135,7 +152,10 @@ export const createChart = mutation({
     if (!(GARMENT_TYPES as readonly string[]).includes(args.garmentType)) {
       throw new Error(`Unknown garment type: ${args.garmentType}`)
     }
+    const owner = ownerOf(args.device)
+    await checkRoom(ctx, "sizeCharts", owner)
     return await ctx.db.insert("sizeCharts", {
+      owner,
       garmentType: args.garmentType,
       imageId: args.imageId,
       label: args.label,
@@ -151,6 +171,7 @@ export const createChart = mutation({
 // correcting "this is a jacket, not a sweater" is instant and free.
 export const updateChart = mutation({
   args: {
+    device: v.string(),
     id: v.id("sizeCharts"),
     garmentType: v.optional(v.string()),
     label: v.optional(v.union(v.string(), v.null())),
@@ -177,6 +198,7 @@ export const updateChart = mutation({
     if (args.label !== undefined) patch.label = args.label === null ? undefined : args.label
     if (args.brand !== undefined) patch.brand = args.brand === null ? undefined : args.brand
     if (Object.keys(patch).length === 0) return
+    if (!owns(await ctx.db.get(args.id), ownerOf(args.device))) return
     await ctx.db.patch(args.id, patch)
   },
 })
@@ -185,17 +207,18 @@ export const updateChart = mutation({
 // derived on read (see listCharts) and is never written down, so saving a
 // chart can't pin a size that later stops being right for you.
 export const saveChart = mutation({
-  args: { id: v.id("sizeCharts") },
+  args: { device: v.string(), id: v.id("sizeCharts") },
   handler: async (ctx, args) => {
+    if (!owns(await ctx.db.get(args.id), ownerOf(args.device))) return
     await ctx.db.patch(args.id, { saved: true })
   },
 })
 
 export const deleteChart = mutation({
-  args: { id: v.id("sizeCharts") },
+  args: { device: v.string(), id: v.id("sizeCharts") },
   handler: async (ctx, args) => {
     const chart = await ctx.db.get(args.id)
-    if (!chart) return
+    if (!owns(chart, ownerOf(args.device))) return
     // The blob goes with the row. Convex storage isn't reference-counted, so
     // deleting only the document would leave the image behind forever with
     // nothing pointing at it.

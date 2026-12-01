@@ -3,7 +3,7 @@
 import { Suspense, useEffect, useRef, useState, ViewTransition, type ReactNode } from "react"
 import Link from "next/link"
 import { useParams, useRouter, useSearchParams } from "next/navigation"
-import { useAction, useMutation, useQuery } from "convex/react"
+import { useAi, useDeviceAction, useDeviceMutation, useDeviceQuery } from "@/contexts/device"
 import { api } from "@/convex/_generated/api"
 import { Id } from "@/convex/_generated/dataModel"
 import { enhanceSavedPhoto, processPhoto } from "../../photoPipeline"
@@ -24,19 +24,22 @@ function PhotoVersionControls({
   version,
   busy,
   error,
+  canEnhance,
   onEnhance,
   onShow,
 }: {
   version: "ORIGINAL" | "ENHANCED" | null
   busy: boolean
   error: string | null
+  /** False on a device without AI: switching versions still works, making new ones doesn't. */
+  canEnhance: boolean
   onEnhance: () => void
   onShow: (version: "ORIGINAL" | "ENHANCED") => void
 }) {
   return (
     <div className="flex flex-col gap-1.5 text-[10px] tracking-widest">
       {version === null ? (
-        <button
+        canEnhance && <button
           type="button"
           onClick={onEnhance}
           disabled={busy}
@@ -70,14 +73,16 @@ function PhotoVersionControls({
               </button>
             ))}
           </div>
-          <button
-            type="button"
-            onClick={onEnhance}
-            disabled={busy}
-            className="text-black/50 transition-colors duration-200 hover:text-black disabled:opacity-50 dark:text-white/50 dark:hover:text-white"
-          >
-            {busy ? "ENHANCING…" : "REDO"}
-          </button>
+          {canEnhance && (
+            <button
+              type="button"
+              onClick={onEnhance}
+              disabled={busy}
+              className="text-black/50 transition-colors duration-200 hover:text-black disabled:opacity-50 dark:text-white/50 dark:hover:text-white"
+            >
+              {busy ? "ENHANCING…" : "REDO"}
+            </button>
+          )}
         </div>
       )}
       {error && (
@@ -667,14 +672,16 @@ function ItemDetailPageContent() {
   const id = params.id as Id<"items">
   const previewImageUrl = searchParams.get("img")
 
-  const item = useQuery(api.items.getItem, { id })
-  const analyzeItem = useAction(api.analyze.analyzeItem)
-  const deleteItem = useMutation(api.items.deleteItem)
-  const updateItem = useMutation(api.items.updateItem)
-  const generateUploadUrl = useMutation(api.items.generateUploadUrl)
-  const enhancePhoto = useAction(api.enhance.enhancePhoto)
-  const setEnhancedPhoto = useMutation(api.items.setEnhancedPhoto)
-  const showPhotoVersion = useMutation(api.items.showPhotoVersion)
+  const item = useDeviceQuery(api.items.getItem, { id })
+  const analyzeItem = useDeviceAction(api.analyze.analyzeItem)
+  const deleteItem = useDeviceMutation(api.items.deleteItem)
+  const updateItem = useDeviceMutation(api.items.updateItem)
+  const generateUploadUrl = useDeviceMutation(api.items.generateUploadUrl)
+  const enhancePhoto = useDeviceAction(api.enhance.enhancePhoto)
+  const setEnhancedPhoto = useDeviceMutation(api.items.setEnhancedPhoto)
+  const showPhotoVersion = useDeviceMutation(api.items.showPhotoVersion)
+  // Analysis and photo clean-up are only offered where AI is on (convex/ai.ts).
+  const ai = useAi()
   const [isAnalyzing, setIsAnalyzing] = useState(false)
   const [showDeleteConfirm, setShowDeleteConfirm] = useState(false)
   const [isDeleting, setIsDeleting] = useState(false)
@@ -968,7 +975,7 @@ function ItemDetailPageContent() {
     setIsSavingEdit(true)
     try {
       const photoOptions = {
-        enhance: editEnhance,
+        enhance: editEnhance && ai.on,
         category: editCategory,
         subcategory: editSubcategory,
         enhancePhoto,
@@ -1442,7 +1449,7 @@ function ItemDetailPageContent() {
             </details>
           )}
 
-          {item && !item.analyzedAt && (
+          {ai.on && item && !item.analyzedAt && (
             <button
               onClick={handleAnalyze}
               disabled={isAnalyzing}
@@ -1461,7 +1468,7 @@ function ItemDetailPageContent() {
               safe to remove the whole `{item && item.analyzedAt && (...)}`
               block below whenever you're done backfilling.
               ============================================================ */}
-          {item && item.analyzedAt && (
+          {ai.on && item && item.analyzedAt && (
             <button
               onClick={handleAnalyze}
               disabled={isAnalyzing}
@@ -1714,6 +1721,7 @@ function ItemDetailPageContent() {
                     version={item.frontPhotoVersion}
                     busy={photoBusy.front}
                     error={photoError.front}
+                    canEnhance={ai.on}
                     onEnhance={() => handleEnhanceSaved("front")}
                     onShow={(version) => handleShowVersion("front", version)}
                   />
@@ -1750,6 +1758,7 @@ function ItemDetailPageContent() {
                     version={item.backPhotoVersion}
                     busy={photoBusy.back}
                     error={photoError.back}
+                    canEnhance={ai.on}
                     onEnhance={() => handleEnhanceSaved("back")}
                     onShow={(version) => handleShowVersion("back", version)}
                   />
@@ -1759,7 +1768,7 @@ function ItemDetailPageContent() {
 
               {/* Only when there's a new photo for it to apply to. Same pill
                   switch as FLIP IMAGE above. */}
-              {(editFrontImageFile || editBackImageFile) && (
+              {ai.on && (editFrontImageFile || editBackImageFile) && (
                 <label className="flex items-center justify-between text-xs tracking-widest text-black/60 dark:text-white/60">
                   ENHANCE NEW PHOTOS
                   <button

@@ -3,7 +3,7 @@
 import { Suspense, useEffect, useRef, useState, ViewTransition } from "react"
 import { useSearchParams } from "next/navigation"
 import Link from "next/link"
-import { useAction, useMutation, useQuery } from "convex/react"
+import { useAi, useDeviceAction, useDeviceMutation, useDeviceQuery } from "@/contexts/device"
 import { api } from "@/convex/_generated/api"
 import { MenuPanel } from "@/components/MenuPanel"
 import { HeaderActionButton, PlusIcon } from "@/components/HeaderActionButton"
@@ -509,13 +509,16 @@ function HomePageContent() {
     return () => document.removeEventListener("mousedown", handleClickOutside)
   }, [showSortMenu])
 
-  const items = useQuery(api.items.getAllItems)
-  const createItem = useMutation(api.items.createItem)
-  const generateUploadUrl = useMutation(api.items.generateUploadUrl)
-  const analyzeItem = useAction(api.analyze.analyzeItem)
-  const enhancePhoto = useAction(api.enhance.enhancePhoto)
-  const toggleFavorite = useMutation(api.items.toggleFavorite)
-  const deleteItem = useMutation(api.items.deleteItem)
+  const items = useDeviceQuery(api.items.getAllItems)
+  const createItem = useDeviceMutation(api.items.createItem)
+  const generateUploadUrl = useDeviceMutation(api.items.generateUploadUrl)
+  const analyzeItem = useDeviceAction(api.analyze.analyzeItem)
+  const enhancePhoto = useDeviceAction(api.enhance.enhancePhoto)
+  const toggleFavorite = useDeviceMutation(api.items.toggleFavorite)
+  const deleteItem = useDeviceMutation(api.items.deleteItem)
+  // Analysis and photo clean-up only run on a device with AI on (convex/ai.ts);
+  // elsewhere a piece is saved as it is, with no AI controls on show.
+  const ai = useAi()
 
   // Item pending delete-confirmation from the grid's delete button. Holds
   // the whole item (not just an id) so the confirmation dialog can show its
@@ -656,7 +659,7 @@ function HomePageContent() {
     const materialForUpload = materialHint || undefined
     const silhouetteForUpload = silhouetteHint || undefined
     const itemValueForUpload = itemValue || undefined
-    const enhanceForUpload = enhancePhotos
+    const enhanceForUpload = enhancePhotos && ai.on
 
     // Remembers this TYPE as the one to default to next time the Add Item
     // form opens for this same category — see lastSubcategoryByCategory
@@ -774,10 +777,12 @@ function HomePageContent() {
         // upload look like a failed one — the item just ends up shown
         // without AI-filled fields, same fallback as before this change.
         attachItemId(localId, newItemId)
-        try {
-          await analyzeItem({ id: newItemId })
-        } catch (err) {
-          console.error("Analysis failed:", err)
+        if (ai.on) {
+          try {
+            await analyzeItem({ id: newItemId })
+          } catch (err) {
+            console.error("Analysis failed:", err)
+          }
         }
       }
     } catch (err) {
@@ -1594,15 +1599,17 @@ function HomePageContent() {
               Cloudflare's daily allowance; when it can't run, the piece
               keeps its plain cut-out, and the original is always kept so
               the item page can switch back to it. */}
-          <label className="flex items-center justify-between text-xs tracking-widest text-black/60 dark:text-white/60">
-            ENHANCE PHOTOS
-            <input
-              type="checkbox"
-              checked={enhancePhotos}
-              onChange={(e) => setEnhancePhotos(e.target.checked)}
-              className="h-4 w-4 accent-black dark:accent-white"
-            />
-          </label>
+          {ai.on && (
+            <label className="flex items-center justify-between text-xs tracking-widest text-black/60 dark:text-white/60">
+              ENHANCE PHOTOS
+              <input
+                type="checkbox"
+                checked={enhancePhotos}
+                onChange={(e) => setEnhancePhotos(e.target.checked)}
+                className="h-4 w-4 accent-black dark:accent-white"
+              />
+            </label>
+          )}
 
           <details className="text-xs tracking-widest text-black/60 dark:text-white/60">
             <summary className="cursor-pointer">ADDITIONAL INFO</summary>

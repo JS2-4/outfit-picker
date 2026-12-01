@@ -3,7 +3,7 @@
 import { useEffect, useRef, useState } from "react"
 import Link from "next/link"
 import { useRouter } from "next/navigation"
-import { useMutation, useQuery } from "convex/react"
+import { useDeviceMutation, useDeviceQuery } from "@/contexts/device"
 import { api } from "@/convex/_generated/api"
 import { Id } from "@/convex/_generated/dataModel"
 
@@ -131,8 +131,8 @@ function maskStyle(category: Category): React.CSSProperties {
 
 export default function NewOutfitPage() {
   const router = useRouter()
-  const items = useQuery(api.items.getAllItems)
-  const createOutfit = useMutation(api.outfits.createOutfit)
+  const items = useDeviceQuery(api.items.getAllItems)
+  const createOutfit = useDeviceMutation(api.outfits.createOutfit)
 
   type ItemType = NonNullable<typeof items>[number]
 

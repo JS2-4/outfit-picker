@@ -3,6 +3,7 @@
 import { action } from "./_generated/server"
 import { v } from "convex/values"
 import { api, internal } from "./_generated/api"
+import { requireAi } from "./ai"
 
 const MODEL = "claude-haiku-4-5-20251001"
 
@@ -349,9 +350,11 @@ Evaluate the outfit as a complete system.
 Silhouette + proportion + color + texture + visual hierarchy + aesthetic coherence should determine the final judgment.`
 
 export const analyzeOutfit = action({
-  args: { id: v.id("outfits") },
+  args: { device: v.string(), id: v.id("outfits") },
   handler: async (ctx, args) => {
-    const outfit = await ctx.runQuery(api.outfits.getOutfit, { id: args.id })
+    await requireAi(ctx, args.device)
+    // getOutfit only finds the outfit, and its pieces, for its own device.
+    const outfit = await ctx.runQuery(api.outfits.getOutfit, { device: args.device, id: args.id })
     if (!outfit) {
       throw new Error("Outfit not found")
     }

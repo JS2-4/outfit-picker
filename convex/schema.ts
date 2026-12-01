@@ -163,7 +163,14 @@ export default defineSchema({
 
     analyzedAt: v.optional(v.number()),
     createdAt: v.number(),
-  }),
+
+    // The browser this piece belongs to: its private key (convex/device.ts).
+    // Every function reads and writes only the caller's own documents, so
+    // each device has a closet of its own. Optional because the closet from
+    // before each device got its own has none: unlocking AI hands it to that
+    // device (convex/ai.ts). The same goes for every table below.
+    owner: v.optional(v.string()),
+  }).index("by_owner", ["owner"]),
 
   outfits: defineTable({
     shirtId: v.optional(v.id("items")),
@@ -197,9 +204,10 @@ export default defineSchema({
     whenToWear: v.optional(v.string()),
     analyzedAt: v.optional(v.number()),
     createdAt: v.number(),
-  }),
+    owner: v.optional(v.string()),
+  }).index("by_owner", ["owner"]),
 
-  // One row, always. The person's own measurements, used to read a size
+  // One row per device. The person's own measurements, used to read a size
   // chart against. Height/weight/sex are what the form asks for up front
   // because almost everyone knows those; the tape measurements below are
   // optional and, where present, REPLACE the estimate rather than
@@ -230,7 +238,8 @@ export default defineSchema({
     // identical measurements who like their clothes differently.
     fitPreference: v.optional(v.string()),
     updatedAt: v.number(),
-  }),
+    owner: v.optional(v.string()),
+  }).index("by_owner", ["owner"]),
 
   // One uploaded size chart — a photo or screenshot of a brand's size table,
   // plus what was read off it and the fit verdict computed from it.
@@ -326,14 +335,22 @@ export default defineSchema({
     // with the measurements it was derived from.
 
     createdAt: v.number(),
-  }),
+    owner: v.optional(v.string()),
+  }).index("by_owner", ["owner"]),
 
-  // When the closet was last backed up (EXPORT under BACKUP in the ☰ menu),
-  // so every device shows the same "LAST BACKED UP" line. One row at most,
-  // written by convex/backup.ts. The backup file itself never comes here: it
-  // goes from the browser straight to wherever you save it. Not itself part
-  // of a backup, so restoring one doesn't change it.
+  // When the closet was last backed up (EXPORT under BACKUP in the ☰ menu).
+  // One row per device, written by convex/backup.ts. The backup file itself
+  // never comes here: it goes from the browser straight to wherever you save
+  // it. Not itself part of a backup, so restoring one doesn't change it.
   backupStatus: defineTable({
     lastExportedAt: v.number(),
-  }),
+    owner: v.optional(v.string()),
+  }).index("by_owner", ["owner"]),
+
+  // Devices that have unlocked AI with the passcode (convex/ai.ts). Only
+  // these can run the features that cost money. Not part of a backup.
+  unlockedDevices: defineTable({
+    owner: v.string(),
+    unlockedAt: v.number(),
+  }).index("by_owner", ["owner"]),
 })

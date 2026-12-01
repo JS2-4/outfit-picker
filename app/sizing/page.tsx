@@ -10,7 +10,7 @@ import {
   useSyncExternalStore,
   type ReactNode,
 } from "react"
-import { useAction, useMutation, useQuery } from "convex/react"
+import { useAi, useDeviceAction, useDeviceMutation, useDeviceQuery } from "@/contexts/device"
 import type { FunctionReturnType } from "convex/server"
 import { api } from "@/convex/_generated/api"
 import type { Doc, Id } from "@/convex/_generated/dataModel"
@@ -196,15 +196,18 @@ const FIELD_CLASS =
 // ---------------------------------------------------------------------------
 
 export default function SizingPage() {
-  const profile = useQuery(api.sizing.getBodyProfile)
-  const generateUploadUrl = useMutation(api.items.generateUploadUrl)
-  const createChart = useMutation(api.sizing.createChart)
-  const updateChart = useMutation(api.sizing.updateChart)
-  const saveChart = useMutation(api.sizing.saveChart)
-  const deleteChart = useMutation(api.sizing.deleteChart)
+  const profile = useDeviceQuery(api.sizing.getBodyProfile)
+  const generateUploadUrl = useDeviceMutation(api.items.generateUploadUrl)
+  const createChart = useDeviceMutation(api.sizing.createChart)
+  const updateChart = useDeviceMutation(api.sizing.updateChart)
+  const saveChart = useDeviceMutation(api.sizing.saveChart)
+  const deleteChart = useDeviceMutation(api.sizing.deleteChart)
   // sizingRead, not sizing: the reader runs on Convex's Node runtime and so
   // lives in its own file (see convex/sizingRead.ts).
-  const readChart = useAction(api.sizingRead.readChart)
+  const readChart = useDeviceAction(api.sizingRead.readChart)
+  // Charts are read by AI, so adding one is only offered where AI is on
+  // (convex/ai.ts). Measurements, and charts already read, work everywhere.
+  const ai = useAi()
 
   // Which units to display in. The saved preference is the default, and this
   // override is set only when the toggle is actually clicked — so the page
@@ -217,7 +220,7 @@ export default function SizingPage() {
 
   // Declared after `imperial` because the verdict text is worded in whichever
   // unit is on screen, and the query re-runs when that changes.
-  const charts = useQuery(api.sizing.listCharts, { unitsImperial: imperial })
+  const charts = useDeviceQuery(api.sizing.listCharts, { unitsImperial: imperial })
 
   const [showAdd, setShowAdd] = useState(false)
   const [newGarmentType, setNewGarmentType] = useState("HOODIE")
@@ -500,9 +503,11 @@ export default function SizingPage() {
         <h1 className="pointer-events-none absolute inset-x-0 text-center text-xs tracking-widest">
           SIZING HELP
         </h1>
-        <HeaderActionButton label="ADD CHART" onClick={() => setShowAdd(true)}>
-          <PlusIcon />
-        </HeaderActionButton>
+        {ai.on && (
+          <HeaderActionButton label="ADD CHART" onClick={() => setShowAdd(true)}>
+            <PlusIcon />
+          </HeaderActionButton>
+        )}
       </header>
 
       {/* min-h-0 is what lets the two panes scroll independently: without it a
@@ -565,7 +570,17 @@ export default function SizingPage() {
             <p className="text-sm text-black/40 dark:text-white/40">Loading…</p>
           )}
 
-          {charts !== undefined && charts.length === 0 && (
+          {charts !== undefined && charts.length === 0 && ai.ready && !ai.on && (
+            <div className="animate-fade-in flex flex-1 flex-col items-center justify-center gap-3 rounded-lg border border-dashed border-black/15 px-8 py-20 text-center dark:border-white/15">
+              <span className="text-xs tracking-widest">SIZE CHARTS NEED AI</span>
+              <span className="max-w-sm text-[11px] leading-relaxed text-black/40 dark:text-white/40">
+                Charts are read by AI, which isn&apos;t on for this device. Your
+                measurements still save here.
+              </span>
+            </div>
+          )}
+
+          {charts !== undefined && charts.length === 0 && ai.on && (
             <button
               onClick={() => setShowAdd(true)}
               className="animate-fade-in flex flex-1 flex-col items-center justify-center gap-3 rounded-lg border border-dashed border-black/15 px-8 py-20 text-center transition-colors duration-200 hover:border-black/30 dark:border-white/15 dark:hover:border-white/30"
@@ -907,7 +922,7 @@ function StatsPanel({
   /** Reports whether the draft differs from what's saved. */
   onDirtyChange?: (dirty: boolean) => void
 }) {
-  const saveProfile = useMutation(api.sizing.saveBodyProfile)
+  const saveProfile = useDeviceMutation(api.sizing.saveBodyProfile)
 
   const startsImperial = initialProfile?.units !== "METRIC"
 
