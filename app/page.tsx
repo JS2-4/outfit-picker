@@ -7,6 +7,15 @@ import { useAi, useDeviceAction, useDeviceMutation, useDeviceQuery } from "@/con
 import { api } from "@/convex/_generated/api"
 import { MenuPanel } from "@/components/MenuPanel"
 import { HeaderActionButton, PlusIcon } from "@/components/HeaderActionButton"
+import {
+  CameraIcon,
+  CheckIcon,
+  ChevronDownIcon,
+  ChevronRightIcon,
+  CloseIcon,
+  PencilIcon,
+  TagIcon,
+} from "@/components/icons"
 import { usePendingUploads } from "./PendingUploadsContext"
 import { processPhoto } from "./photoPipeline"
 
@@ -56,9 +65,9 @@ const subcategoryOptions: Record<Category, string[]> = {
 
 // Template photo per (category, subcategory) — same map as in
 // app/item/[id]/page.tsx (duplicated here since there's no shared utils
-// module yet). Used below to show a live reference preview next to the
-// CATEGORY/TYPE dropdowns in the Add Item form, so you see an example of
-// what you're about to categorize before uploading your own photo. Plain
+// module yet). Used below as the thumbnail beside each TYPE in the Add Item
+// form's picker, so you see an example of what goes under each one before
+// uploading your own photo. Plain
 // <img> tags pointing at static files under public/subcategory-templates/,
 // not imports, so a photo can be swapped just by replacing the file at the
 // same path. Subcategories with no entry here (T-SHIRTS, LONG PANTS, every
@@ -91,6 +100,100 @@ const subcategoryTemplateImages: Partial<Record<Category, Partial<Record<string,
 
 function getSubcategoryTemplateImage(category: Category, subcategory: string): string | null {
   return subcategoryTemplateImages[category]?.[subcategory] ?? null
+}
+
+// ---- pieces of the Add Item modal -----------------------------------------
+// Styled after the finance app's ADD TRANSACTION dialog (its ChoiceButton
+// rows and form fields), so the two apps' add dialogs look alike.
+
+const choiceIconBox =
+  "flex h-11 w-11 shrink-0 items-center justify-center overflow-hidden rounded-lg border border-black/10 text-black/70 dark:border-white/10 dark:text-white/70"
+
+const detailField =
+  "w-full min-w-0 rounded-lg border border-black/10 bg-white px-3 py-2 text-sm tracking-normal text-black dark:border-white/10 dark:bg-neutral-900 dark:text-white"
+
+/**
+ * One option: an icon (or the photo chosen) in a box, a title with a line
+ * under it, and a chevron. With `onRemove`, a small × takes the chevron's
+ * place, beside the row rather than inside it, since a button can't hold one.
+ */
+function ChoiceRow({
+  icon,
+  title,
+  sub,
+  onClick,
+  onRemove,
+  removeLabel,
+}: {
+  icon: React.ReactNode
+  title: string
+  sub: string
+  onClick: () => void
+  onRemove?: () => void
+  removeLabel?: string
+}) {
+  return (
+    <div className="group flex items-center rounded-xl border border-black/10 transition-colors duration-150 hover:border-black/30 hover:bg-black/[0.02] dark:border-white/10 dark:hover:border-white/30 dark:hover:bg-white/[0.03]">
+      <button
+        type="button"
+        onClick={onClick}
+        className="flex min-w-0 flex-1 items-center gap-4 rounded-xl p-4 text-left"
+      >
+        <span className={choiceIconBox}>{icon}</span>
+        <span className="min-w-0 flex-1">
+          <span className="block text-xs tracking-widest">{title}</span>
+          <span className="mt-1 block text-[10px] tracking-widest text-black/40 dark:text-white/40">
+            {sub}
+          </span>
+        </span>
+        {!onRemove && (
+          <ChevronRightIcon className="h-4 w-4 shrink-0 text-black/30 transition-transform duration-150 group-hover:translate-x-0.5 dark:text-white/30" />
+        )}
+      </button>
+      {onRemove && (
+        <button
+          type="button"
+          onClick={onRemove}
+          aria-label={removeLabel}
+          className="mr-3 flex h-7 w-7 shrink-0 items-center justify-center rounded-full text-black/40 transition-colors hover:bg-black/5 hover:text-black dark:text-white/40 dark:hover:bg-white/10 dark:hover:text-white"
+        >
+          <CloseIcon className="h-3.5 w-3.5" />
+        </button>
+      )}
+    </div>
+  )
+}
+
+/** A label with the app's pill switch, as on the item page. */
+function SwitchRow({
+  label,
+  checked,
+  onChange,
+}: {
+  label: string
+  checked: boolean
+  onChange: (next: boolean) => void
+}) {
+  return (
+    <label className="flex items-center justify-between gap-3">
+      {label}
+      <button
+        type="button"
+        role="switch"
+        aria-checked={checked}
+        onClick={() => onChange(!checked)}
+        className={`relative h-5 w-9 shrink-0 rounded-full transition-colors duration-200 ${
+          checked ? "bg-black dark:bg-white" : "bg-black/15 dark:bg-white/15"
+        }`}
+      >
+        <span
+          className={`absolute top-0.5 left-0.5 h-4 w-4 rounded-full bg-white shadow-sm transition-transform duration-200 dark:bg-neutral-900 ${
+            checked ? "translate-x-4" : "translate-x-0"
+          }`}
+        />
+      </button>
+    </label>
+  )
 }
 
 // SORT BY options for the grid, in the order they appear in the dropdown.
@@ -378,6 +481,13 @@ function HomePageContent() {
   const [itemValue, setItemValue] = useState("")
   const [frontPreviewUrl, setFrontPreviewUrl] = useState<string | null>(null)
   const [backPreviewUrl, setBackPreviewUrl] = useState<string | null>(null)
+  // The Add Item modal's category/type picker (the pill in its header) and
+  // its ADDITIONAL DETAILS section, each folded away until asked for.
+  const [addPickerOpen, setAddPickerOpen] = useState(false)
+  const [addDetailsOpen, setAddDetailsOpen] = useState(false)
+  // Hidden file inputs behind the modal's photo rows.
+  const frontPhotoInput = useRef<HTMLInputElement>(null)
+  const backPhotoInput = useRef<HTMLInputElement>(null)
   // The AI clean-up for this upload's photos (see app/photoPipeline.ts): a
   // product-photo redraw via Cloudflare's free tier, on top of the cut-out.
   // On by default, and harmless when it can't run — not set up, or the day's
@@ -455,20 +565,23 @@ function HomePageContent() {
     return () => URL.revokeObjectURL(url)
   }, [backImageFile])
 
-  // Lets ESC close whichever overlay is on top: the Add Item modal first,
-  // then the SORT BY dropdown.
+  // Lets ESC close whichever overlay is on top: the Add Item modal's type
+  // picker first, then the modal itself, then the SORT BY dropdown.
   useEffect(() => {
     function handleKeyDown(e: KeyboardEvent) {
       if (e.key !== "Escape") return
-      if (showAddForm) {
+      if (showAddForm && addPickerOpen) {
+        setAddPickerOpen(false)
+      } else if (showAddForm) {
         setShowAddForm(false)
+        setAddDetailsOpen(false)
       } else if (showSortMenu) {
         setShowSortMenu(false)
       }
     }
     document.addEventListener("keydown", handleKeyDown)
     return () => document.removeEventListener("keydown", handleKeyDown)
-  }, [showAddForm, showSortMenu])
+  }, [showAddForm, showSortMenu, addPickerOpen])
 
   // Focuses the search input the moment it expands, so pressing the search
   // icon lands you straight into typing.
@@ -625,6 +738,23 @@ function HomePageContent() {
     setShowAddForm(true)
   }
 
+  // Closing also folds the picker and the details away, so the form opens
+  // tidy next time (it stays mounted, for its exit animation).
+  function closeAddForm() {
+    setShowAddForm(false)
+    setAddPickerOpen(false)
+    setAddDetailsOpen(false)
+  }
+
+  // TYPE options are category-specific, so a type from the old category
+  // can't carry over. It falls back to the type last used for the new one
+  // (see lastSubcategoryByCategory), the same as opening the form fresh via
+  // openAddFormForActiveCategory, rather than always the first option.
+  function chooseAddCategory(category: Category) {
+    setNewItemCategory(category)
+    setNewItemSubcategory(lastSubcategoryByCategory[category] ?? subcategoryOptions[category][0])
+  }
+
   // Clicking the already-active subcategory clears the filter; clicking any
   // other one switches to it. Either way, the search box collapses (it
   // keeps whatever was typed, it just visually tucks away).
@@ -695,7 +825,7 @@ function HomePageContent() {
     // network/processing time (that happens further below).
     await new Promise((resolve) => setTimeout(resolve, 450))
 
-    setShowAddForm(false)
+    closeAddForm()
     setActiveCategory(categoryForUpload)
     setGridRefreshKey((key) => key + 1)
     // The skeleton tile is only added here, after the modal has actually
@@ -1425,239 +1555,315 @@ function HomePageContent() {
         </section>
       </div>
 
-      {/* Add item modal — always mounted (rather than conditionally rendered)
-          so it can play an exit animation instead of just vanishing. It's
-          invisible and non-interactive when closed. Clicking the backdrop
-          (outside the form) closes it; the form itself stops that click
-          from bubbling up so clicking inside doesn't accidentally close it.
-          ESC also closes it, wired up in the useEffect above. */}
+      {/* Add item modal, laid out like the finance app's ADD TRANSACTION: what
+          the piece is goes in the header pill, then a row for the photo and a
+          row for everything else, which folds open in place. Always mounted
+          (rather than conditionally rendered) so it can play an exit
+          animation instead of just vanishing; it's invisible and
+          non-interactive when closed. Clicking the backdrop closes it, and
+          the form stops that click from bubbling up, so a click inside never
+          does. ESC also closes it, wired up in the useEffect above. */}
       <div
         aria-hidden={!showAddForm}
-        onClick={() => setShowAddForm(false)}
-        className={`fixed inset-0 z-40 flex items-center justify-center bg-black/20 transition-opacity duration-200 ${
+        onClick={closeAddForm}
+        className={`fixed inset-0 z-40 flex items-center justify-center bg-black/30 p-4 transition-opacity duration-200 ${
           showAddForm ? "opacity-100" : "pointer-events-none opacity-0"
         }`}
       >
         <form
           onSubmit={handleAddItem}
           onClick={(e) => e.stopPropagation()}
-          className={`flex w-[480px] flex-col gap-4 bg-white p-8 shadow-lg transition-all duration-200 ease-out dark:bg-neutral-900 ${
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="add-item-title"
+          className={`flex max-h-full w-[520px] max-w-full flex-col gap-5 overflow-y-auto rounded-2xl bg-white p-5 shadow-lg transition-all duration-200 ease-out sm:gap-6 sm:p-8 dark:bg-neutral-900 ${
             showAddForm ? "scale-100 opacity-100" : "scale-95 opacity-0"
           }`}
         >
-          <div className="flex items-center justify-between">
-            <h2 className="text-xs tracking-widest">ADD ITEM</h2>
+          <div className="flex min-h-7 items-center justify-between gap-4">
+            <h2 id="add-item-title" className="shrink-0 text-xs tracking-widest">
+              ADD ITEM
+            </h2>
 
-            {/* Switch — controls whether the "+" add-tile shows up in the
-                grid next to the clothing pieces. On by default so the grid
-                keeps its current always-has-an-ADD-tile behavior unless you
-                turn it off. The header's "ADD ITEM" button still opens
-                this same modal either way. */}
-            <label className="flex items-center gap-2 text-[10px] tracking-widest text-black/60 dark:text-white/60">
-              SHOW ADD TILE IN GRID
+            {/* What the piece is; tapping it opens the picker below. Opened
+                from the grid's + tile, it starts on the tab you're on with
+                the type you last added there (see
+                openAddFormForActiveCategory), so it rarely needs touching. */}
+            <button
+              type="button"
+              onClick={() => setAddPickerOpen((open) => !open)}
+              aria-expanded={addPickerOpen}
+              aria-controls="add-item-picker"
+              className={`flex min-w-0 items-center gap-2 rounded-full border px-3 py-1.5 text-[10px] tracking-widest transition-colors duration-150 ${
+                addPickerOpen
+                  ? "border-black bg-black text-white dark:border-neutral-200 dark:bg-neutral-200 dark:text-black"
+                  : "border-black/10 text-black/60 hover:text-black dark:border-white/10 dark:text-white/60 dark:hover:text-white"
+              }`}
+            >
+              <TagIcon className="h-3 w-3 shrink-0" />
+              <span className="truncate">
+                {categoryDisplayName(newItemCategory)} · {newItemSubcategory}
+              </span>
+              <ChevronDownIcon
+                className={`h-3 w-3 shrink-0 transition-transform duration-200 ${addPickerOpen ? "rotate-180" : ""}`}
+              />
+            </button>
+          </div>
+
+          {addPickerOpen && (
+            <div
+              id="add-item-picker"
+              className="animate-fade-in -mt-2 rounded-xl border border-black/10 dark:border-white/10"
+            >
+              <div className="flex flex-wrap gap-1.5 border-b border-black/10 p-3 dark:border-white/10">
+                {categories.map((category) => {
+                  const active = category === newItemCategory
+                  return (
+                    <button
+                      key={category}
+                      type="button"
+                      aria-pressed={active}
+                      onClick={() => chooseAddCategory(category)}
+                      className={`rounded-full px-2.5 py-1 text-[10px] tracking-widest transition-colors duration-150 ${
+                        active
+                          ? "bg-black text-white dark:bg-neutral-200 dark:text-black"
+                          : "text-black/50 hover:text-black dark:text-white/50 dark:hover:text-white"
+                      }`}
+                    >
+                      {categoryDisplayName(category)}
+                    </button>
+                  )
+                })}
+              </div>
+              {/* Each type with its template photo, where there is one (see
+                  subcategoryTemplateImages), as a reference for what goes
+                  where. Picking one closes the picker. */}
+              <ul className="max-h-60 overflow-y-auto py-1">
+                {subcategoryOptions[newItemCategory].map((subcategory) => {
+                  const template = getSubcategoryTemplateImage(newItemCategory, subcategory)
+                  const active = subcategory === newItemSubcategory
+                  return (
+                    <li key={subcategory}>
+                      <button
+                        type="button"
+                        aria-pressed={active}
+                        onClick={() => {
+                          setNewItemSubcategory(subcategory)
+                          setAddPickerOpen(false)
+                        }}
+                        className="flex w-full items-center gap-3 px-4 py-2 text-left transition-colors hover:bg-black/[0.03] dark:hover:bg-white/5"
+                      >
+                        <span className="flex h-10 w-10 shrink-0 items-center justify-center overflow-hidden rounded-md border border-black/10 bg-neutral-50 p-1 dark:border-white/10 dark:bg-neutral-800">
+                          {template ? (
+                            // The templates are black silhouettes, so dark
+                            // mode turns them white to keep them legible.
+                            <img src={template} alt="" className="h-full w-full object-contain dark:invert" />
+                          ) : (
+                            <TagIcon className="h-4 w-4 text-black/20 dark:text-white/20" />
+                          )}
+                        </span>
+                        <span
+                          className={`flex-1 text-xs tracking-widest ${
+                            active ? "" : "text-black/60 dark:text-white/60"
+                          }`}
+                        >
+                          {subcategory}
+                        </span>
+                        {active && <CheckIcon className="h-4 w-4 shrink-0" />}
+                      </button>
+                    </li>
+                  )
+                })}
+              </ul>
+            </div>
+          )}
+
+          {/* Behind the photo rows. On a phone these offer the camera as well
+              as the photo library. Emptied after each pick, so picking the
+              same file again still counts. */}
+          <input
+            ref={frontPhotoInput}
+            type="file"
+            accept="image/*"
+            className="hidden"
+            onChange={(e) => {
+              const file = e.target.files?.[0]
+              e.target.value = ""
+              if (file) setFrontImageFile(file)
+            }}
+          />
+          <input
+            ref={backPhotoInput}
+            type="file"
+            accept="image/*"
+            className="hidden"
+            onChange={(e) => {
+              const file = e.target.files?.[0]
+              e.target.value = ""
+              if (file) setBackImageFile(file)
+            }}
+          />
+
+          <div className="flex flex-col gap-3">
+            <ChoiceRow
+              icon={
+                frontPreviewUrl ? (
+                  <img src={frontPreviewUrl} alt="Front preview" className="h-full w-full object-cover" />
+                ) : (
+                  <CameraIcon className="h-5 w-5" />
+                )
+              }
+              title={frontImageFile ? "FRONT PHOTO" : "ADD A PHOTO"}
+              sub={frontImageFile ? "ADDED · TAP TO CHANGE" : "THE FRONT, TAKEN OR FROM YOUR PHOTOS"}
+              onClick={() => frontPhotoInput.current?.click()}
+            />
+
+            {/* The back only once there's a front, so the first screen is the
+                two rows of the finance app's version. */}
+            {frontImageFile && (
+              <ChoiceRow
+                icon={
+                  backPreviewUrl ? (
+                    <img src={backPreviewUrl} alt="Back preview" className="h-full w-full object-cover" />
+                  ) : (
+                    <CameraIcon className="h-5 w-5" />
+                  )
+                }
+                title="BACK PHOTO"
+                sub={backImageFile ? "ADDED · TAP TO CHANGE" : "OPTIONAL"}
+                onClick={() => backPhotoInput.current?.click()}
+                onRemove={backImageFile ? () => setBackImageFile(null) : undefined}
+                removeLabel="Remove back photo"
+              />
+            )}
+
+            {/* The finance app's ENTER MANUALLY row, except that it folds open
+                right here instead of leading to a second step: everything in
+                it is optional, and a photo alone is enough to save. */}
+            <div
+              className={`rounded-xl border transition-colors duration-150 ${
+                addDetailsOpen
+                  ? "border-black/20 dark:border-white/20"
+                  : "border-black/10 hover:border-black/30 hover:bg-black/[0.02] dark:border-white/10 dark:hover:border-white/30 dark:hover:bg-white/[0.03]"
+              }`}
+            >
               <button
                 type="button"
-                role="switch"
-                aria-checked={showAddTile}
-                onClick={() => setShowAddTile((prev) => !prev)}
-                className={`relative h-5 w-9 shrink-0 rounded-full transition-colors duration-200 ${
-                  showAddTile ? "bg-black dark:bg-white" : "bg-black/15 dark:bg-white/15"
-                }`}
+                onClick={() => setAddDetailsOpen((open) => !open)}
+                aria-expanded={addDetailsOpen}
+                aria-controls="add-item-details"
+                className="group flex w-full items-center gap-4 rounded-xl p-4 text-left"
               >
-                <span
-                  className={`absolute top-0.5 left-0.5 h-4 w-4 rounded-full bg-white shadow-sm transition-transform duration-200 dark:bg-neutral-900 ${
-                    showAddTile ? "translate-x-4" : "translate-x-0"
+                <span className={choiceIconBox}>
+                  <PencilIcon className="h-5 w-5" />
+                </span>
+                <span className="min-w-0 flex-1">
+                  <span className="block text-xs tracking-widest">ADDITIONAL DETAILS</span>
+                  {/* What's been filled in so far, so it shows even folded. */}
+                  <span className="mt-1 line-clamp-2 text-[10px] tracking-widest break-words text-black/40 dark:text-white/40">
+                    {[newItemName, materialHint, silhouetteHint, itemValue]
+                      .map((value) => value.trim())
+                      .filter(Boolean)
+                      .join(" · ")
+                      .toUpperCase() || "NAME, MATERIAL, SILHOUETTE AND VALUE"}
+                  </span>
+                </span>
+                <ChevronRightIcon
+                  className={`h-4 w-4 shrink-0 text-black/30 transition-transform duration-200 dark:text-white/30 ${
+                    addDetailsOpen ? "rotate-90" : "group-hover:translate-x-0.5"
                   }`}
                 />
               </button>
-            </label>
-          </div>
 
-          <div className="flex gap-3">
-            <label className="flex flex-1 flex-col gap-1 text-xs tracking-widest text-black/60 dark:text-white/60">
-              CATEGORY
-              <select
-                value={newItemCategory}
-                onChange={(e) => {
-                  const nextCategory = e.target.value as Category
-                  setNewItemCategory(nextCategory)
-                  // TYPE options are category-specific — a stale selection
-                  // from the old category (e.g. "T-SHIRTS" while category is
-                  // now FOOTWEAR) can't carry over. Falls back to whichever
-                  // TYPE was last used for the new category (see
-                  // lastSubcategoryByCategory above), same as opening the
-                  // form fresh via openAddFormForActiveCategory, rather than
-                  // always landing back on that category's first option.
-                  setNewItemSubcategory(
-                    lastSubcategoryByCategory[nextCategory] ?? subcategoryOptions[nextCategory][0]
-                  )
-                }}
-                className="border border-black/10 bg-white px-2 py-2 text-sm dark:border-white/10 dark:bg-neutral-900 dark:text-white"
+              {/* Folds with a grid-rows transition, like the TYPE row above
+                  the grid. `inert` while folded, so tabbing skips the hidden
+                  fields. */}
+              <div
+                id="add-item-details"
+                inert={!addDetailsOpen}
+                className={`grid transition-[grid-template-rows] duration-300 ease-out ${
+                  addDetailsOpen ? "grid-rows-[1fr]" : "grid-rows-[0fr]"
+                }`}
               >
-                {categories.map((category) => (
-                  <option key={category} value={category}>
-                    {categoryDisplayName(category)}
-                  </option>
-                ))}
-              </select>
-            </label>
+                <div className="overflow-hidden">
+                  <div className="flex flex-col gap-4 border-t border-black/10 p-4 text-[10px] tracking-widest text-black/60 dark:border-white/10 dark:text-white/60">
+                    <label className="flex flex-col gap-1.5">
+                      NAME
+                      <input
+                        value={newItemName}
+                        onChange={(e) => setNewItemName(e.target.value)}
+                        placeholder="Grey Adidas Shirt"
+                        className={detailField}
+                      />
+                    </label>
 
-            <label className="flex flex-1 flex-col gap-1 text-xs tracking-widest text-black/60 dark:text-white/60">
-              TYPE
-              <select
-                value={newItemSubcategory}
-                onChange={(e) => setNewItemSubcategory(e.target.value)}
-                className="border border-black/10 bg-white px-2 py-2 text-sm dark:border-white/10 dark:bg-neutral-900 dark:text-white"
-              >
-                {subcategoryOptions[newItemCategory].map((subcategory) => (
-                  <option key={subcategory} value={subcategory}>
-                    {subcategory}
-                  </option>
-                ))}
-              </select>
-            </label>
+                    {/* Hints for the AI's analysis rather than answers shown
+                        as-is (see materialHint in convex/schema.ts). */}
+                    <div className="grid grid-cols-2 gap-3">
+                      <label className="flex min-w-0 flex-col gap-1.5">
+                        MATERIAL
+                        <input
+                          value={materialHint}
+                          onChange={(e) => setMaterialHint(e.target.value)}
+                          placeholder="Cotton, denim, leather"
+                          className={detailField}
+                        />
+                      </label>
+                      <label className="flex min-w-0 flex-col gap-1.5">
+                        SILHOUETTE
+                        <input
+                          value={silhouetteHint}
+                          onChange={(e) => setSilhouetteHint(e.target.value)}
+                          placeholder="Oversized, slim"
+                          className={detailField}
+                        />
+                      </label>
+                    </div>
 
-            {/* Reference preview for the exact CATEGORY/TYPE combo picked
-                above — just a static template photo (see
-                subcategoryTemplateImages up top), not tied to the actual
-                PHOTO (FRONT)/(BACK) inputs below in any way. Falls back to
-                the category's display label (e.g. "FOOTWEAR") when that
-                subcategory has no template photo yet, same fallback used
-                by the PIECES TO PAIR boxes on the item detail page. Fixed
-                small size so it sits neatly next to the two dropdowns
-                instead of stretching to match their height. */}
-            <div className="flex w-16 shrink-0 flex-col gap-1 text-xs tracking-widest text-black/60 dark:text-white/60">
-              REF
-              <div className="flex h-9 w-16 items-center justify-center border border-black/10 bg-neutral-50 p-1 dark:border-white/10 dark:bg-neutral-800">
-                {getSubcategoryTemplateImage(newItemCategory, newItemSubcategory) ? (
-                  <img
-                    src={getSubcategoryTemplateImage(newItemCategory, newItemSubcategory)!}
-                    alt={`${newItemCategory} ${newItemSubcategory} reference`}
-                    className="h-full w-full object-contain"
-                  />
-                ) : (
-                  <span className="text-center text-[8px] uppercase leading-tight">
-                    {categoryDisplayName(newItemCategory)}
-                  </span>
-                )}
+                    <label className="flex flex-col gap-1.5">
+                      VALUE
+                      <input
+                        value={itemValue}
+                        onChange={(e) => setItemValue(e.target.value)}
+                        placeholder="$67"
+                        className={detailField}
+                      />
+                    </label>
+
+                    <div className="flex flex-col gap-3 border-t border-black/10 pt-4 dark:border-white/10">
+                      {/* The AI clean-up of the photos into product shots (see
+                          app/photoPipeline.ts), only where AI is on. When it
+                          can't run, the piece keeps its plain cut-out. */}
+                      {ai.on && (
+                        <SwitchRow label="ENHANCE PHOTOS" checked={enhancePhotos} onChange={setEnhancePhotos} />
+                      )}
+                      {/* Whether the "+" tile shows in the grid next to the
+                          pieces. The header's ADD ITEM button opens this
+                          modal either way. */}
+                      <SwitchRow label="SHOW ADD TILE IN GRID" checked={showAddTile} onChange={setShowAddTile} />
+                    </div>
+                  </div>
+                </div>
               </div>
             </div>
           </div>
 
-          <label className="flex flex-col gap-1 text-xs tracking-widest text-black/60 dark:text-white/60">
-            NAME (OPTIONAL)
-            <input
-              value={newItemName}
-              onChange={(e) => setNewItemName(e.target.value)}
-              placeholder="Grey Adidas Shirt"
-              className="border border-black/10 bg-white px-2 py-2 text-sm dark:border-white/10 dark:bg-neutral-900 dark:text-white"
-            />
-          </label>
-
+          {/* SAVE joins CANCEL once there's something to save: a photo, or at
+              least a name. */}
           <div className="flex gap-3">
-            <label className="flex min-w-0 flex-1 flex-col gap-1 text-xs tracking-widest text-black/60 dark:text-white/60">
-              PHOTO (FRONT)
-              {frontPreviewUrl ? (
-                <img
-                  src={frontPreviewUrl}
-                  alt="Front preview"
-                  className="aspect-square w-full border border-black/10 bg-neutral-50 object-contain dark:border-white/10 dark:bg-neutral-800"
-                />
-              ) : (
-                <div className="aspect-square w-full border border-dashed border-black/10 bg-neutral-50 dark:border-white/10 dark:bg-neutral-800" />
-              )}
-              <input
-                type="file"
-                accept="image/*"
-                onChange={(e) => setFrontImageFile(e.target.files?.[0] ?? null)}
-                className="w-full text-xs"
-              />
-            </label>
-
-            <label className="flex min-w-0 flex-1 flex-col gap-1 text-xs tracking-widest text-black/60 dark:text-white/60">
-              PHOTO (BACK, OPTIONAL)
-              {backPreviewUrl ? (
-                <img
-                  src={backPreviewUrl}
-                  alt="Back preview"
-                  className="aspect-square w-full border border-black/10 bg-neutral-50 object-contain dark:border-white/10 dark:bg-neutral-800"
-                />
-              ) : (
-                <div className="aspect-square w-full border border-dashed border-black/10 bg-neutral-50 dark:border-white/10 dark:bg-neutral-800" />
-              )}
-              <input
-                type="file"
-                accept="image/*"
-                onChange={(e) => setBackImageFile(e.target.files?.[0] ?? null)}
-                className="w-full text-xs"
-              />
-            </label>
-          </div>
-
-          {/* AI clean-up of the photos above into product shots, on top of
-              the cut-out — see app/photoPipeline.ts. Free within
-              Cloudflare's daily allowance; when it can't run, the piece
-              keeps its plain cut-out, and the original is always kept so
-              the item page can switch back to it. */}
-          {ai.on && (
-            <label className="flex items-center justify-between text-xs tracking-widest text-black/60 dark:text-white/60">
-              ENHANCE PHOTOS
-              <input
-                type="checkbox"
-                checked={enhancePhotos}
-                onChange={(e) => setEnhancePhotos(e.target.checked)}
-                className="h-4 w-4 accent-black dark:accent-white"
-              />
-            </label>
-          )}
-
-          <details className="text-xs tracking-widest text-black/60 dark:text-white/60">
-            <summary className="cursor-pointer">ADDITIONAL INFO</summary>
-            <div className="mt-3 flex flex-col gap-4">
-              <label className="flex flex-col gap-1">
-                MATERIAL (OPTIONAL)
-                <input
-                  value={materialHint}
-                  onChange={(e) => setMaterialHint(e.target.value)}
-                  placeholder="e.g. cotton, denim, leather"
-                  className="border border-black/10 bg-white px-2 py-2 text-sm dark:border-white/10 dark:bg-neutral-900 dark:text-white"
-                />
-              </label>
-
-              <label className="flex flex-col gap-1">
-                SILHOUETTE (OPTIONAL)
-                <input
-                  value={silhouetteHint}
-                  onChange={(e) => setSilhouetteHint(e.target.value)}
-                  placeholder="e.g. oversized, slim, wide-leg"
-                  className="border border-black/10 bg-white px-2 py-2 text-sm dark:border-white/10 dark:bg-neutral-900 dark:text-white"
-                />
-              </label>
-
-              <label className="flex flex-col gap-1">
-                ITEM VALUE (OPTIONAL)
-                <input
-                  value={itemValue}
-                  onChange={(e) => setItemValue(e.target.value)}
-                  placeholder="$67"
-                  className="border border-black/10 bg-white px-2 py-2 text-sm dark:border-white/10 dark:bg-neutral-900 dark:text-white"
-                />
-              </label>
-            </div>
-          </details>
-
-          <div className="flex gap-2">
-            <button
-              type="submit"
-              disabled={isSubmitting}
-              className="flex-1 bg-black py-2 text-xs tracking-widest text-white disabled:opacity-50 dark:bg-neutral-200 dark:text-black"
-            >
-              {isSubmitting ? "UPLOADING..." : "SAVE"}
-            </button>
+            {(frontImageFile !== null || newItemName.trim() !== "") && (
+              <button
+                type="submit"
+                disabled={isSubmitting}
+                className="animate-fade-in flex-1 rounded-lg bg-black py-2 text-xs tracking-widest text-white disabled:opacity-50 dark:bg-neutral-200 dark:text-black"
+              >
+                {isSubmitting ? "UPLOADING..." : "SAVE"}
+              </button>
+            )}
             <button
               type="button"
-              onClick={() => setShowAddForm(false)}
-              className="flex-1 border border-black/10 py-2 text-xs tracking-widest dark:border-white/10"
+              onClick={closeAddForm}
+              className="flex-1 rounded-lg border border-black/10 py-2 text-xs tracking-widest dark:border-white/10"
             >
               CANCEL
             </button>
