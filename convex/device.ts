@@ -29,30 +29,19 @@ export function owns<D extends { owner?: string }>(doc: D | null, owner: string)
   return doc !== null && doc.owner === owner
 }
 
-/** Whether this owner has unlocked AI (convex/ai.ts). */
-export async function aiUnlocked(ctx: QueryCtx, owner: string): Promise<boolean> {
-  const row = await ctx.db
-    .query("unlockedDevices")
-    .withIndex("by_owner", (q) => q.eq("owner", owner))
-    .first()
-  return row !== null
-}
-
-// How much a device without AI can keep. Generous for a real closet, and a
-// ceiling on how much of the free Convex storage someone passing through can
-// fill. Devices with AI unlocked (yours) have no limit.
+// How much one device can keep. Generous for a real closet, and a ceiling on
+// how much of the free Convex storage someone passing through can fill.
 export const LIMITS = { items: 300, sizeCharts: 30 } as const
 
 const LIMIT_NAMES = { items: "pieces", sizeCharts: "size charts" } as const
 
-/** Throws if a device without AI already has the most of `table` it can keep. */
+/** Throws if this device already has the most of `table` it can keep. */
 export async function checkRoom(
   ctx: QueryCtx,
   table: keyof typeof LIMITS,
   owner: string,
   adding = 1
 ): Promise<void> {
-  if (await aiUnlocked(ctx, owner)) return
   const limit = LIMITS[table]
   const existing = await ctx.db
     .query(table)

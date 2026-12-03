@@ -1,18 +1,9 @@
 "use client"
 
 import { useState } from "react"
-import { ConvexError } from "convex/values"
-import { api } from "@/convex/_generated/api"
 import { useTheme } from "@/contexts/ThemeContext"
 import { FONT_OPTIONS, useFont } from "@/contexts/FontContext"
-import {
-  formatRecoveryCode,
-  parseRecoveryCode,
-  switchDevice,
-  useAi,
-  useDevice,
-  useDeviceMutation,
-} from "@/contexts/device"
+import { formatRecoveryCode, parseRecoveryCode, switchDevice, useDevice } from "@/contexts/device"
 
 const smallButton =
   "self-start text-[10px] tracking-widest text-black/60 underline-offset-4 transition-colors duration-200 hover:text-black hover:underline disabled:opacity-40 dark:text-white/60 dark:hover:text-white"
@@ -22,92 +13,6 @@ const field =
 
 const filledButton =
   "bg-black px-3 py-2 text-[10px] tracking-widest text-white disabled:opacity-40 dark:bg-neutral-200 dark:text-black"
-
-// AI (analysis, outfit scores, size-chart reading, photo clean-up) runs on
-// the owner's accounts, so it's off on a device until it's unlocked here with
-// the passcode set in Convex (convex/ai.ts). Unlocking the first time also
-// moves the closet from before each device had its own onto this device.
-function AiSection() {
-  const ai = useAi()
-  const unlockAi = useDeviceMutation(api.ai.unlockAi)
-  const [entering, setEntering] = useState(false)
-  const [passcode, setPasscode] = useState("")
-  const [busy, setBusy] = useState(false)
-  const [note, setNote] = useState<{ text: string; error: boolean } | null>(null)
-
-  async function unlock(event: React.FormEvent) {
-    event.preventDefault()
-    if (!passcode || busy) return
-    setBusy(true)
-    setNote(null)
-    try {
-      const { moved } = await unlockAi({ passcode })
-      setPasscode("")
-      setEntering(false)
-      setNote({
-        text: moved > 0 ? "AI IS ON. YOUR EXISTING CLOSET IS NOW ON THIS DEVICE." : "AI IS ON FOR THIS DEVICE",
-        error: false,
-      })
-    } catch (error) {
-      setNote({
-        text:
-          error instanceof ConvexError && typeof error.data === "string"
-            ? error.data.toUpperCase()
-            : "COULDN'T UNLOCK. TRY AGAIN",
-        error: true,
-      })
-    }
-    setBusy(false)
-  }
-
-  return (
-    <div className="flex flex-col gap-3">
-      <div className="flex items-center justify-between">
-        <span className="text-sm tracking-widest text-black/70 dark:text-white/70">AI</span>
-        <span className="text-[10px] tracking-widest text-black/40 dark:text-white/40">
-          {!ai.ready ? "" : ai.on ? "ON FOR THIS DEVICE" : "OFF"}
-        </span>
-      </div>
-      {ai.ready && !ai.on && !entering && ai.configured && (
-        <button type="button" onClick={() => setEntering(true)} className={smallButton}>
-          UNLOCK WITH PASSCODE
-        </button>
-      )}
-      {ai.ready && !ai.on && !ai.configured && (
-        <p className="text-[10px] leading-relaxed tracking-widest text-black/40 dark:text-white/40">
-          NEEDS AN AI_PASSCODE SET IN CONVEX
-        </p>
-      )}
-      {entering && !ai.on && (
-        <form onSubmit={unlock} className="flex gap-2">
-          <input
-            type="password"
-            autoComplete="current-password"
-            aria-label="AI passcode"
-            placeholder="PASSCODE"
-            value={passcode}
-            onChange={(e) => setPasscode(e.target.value)}
-            className={field}
-            autoFocus
-          />
-          <button type="submit" disabled={!passcode || busy} className={filledButton}>
-            {busy ? "…" : "UNLOCK"}
-          </button>
-        </form>
-      )}
-      {note && (
-        <p
-          role={note.error ? "alert" : undefined}
-          className={`text-[10px] leading-relaxed tracking-widest ${
-            note.error ? "text-red-500" : "text-black/40 dark:text-white/40"
-          }`}
-        >
-          {note.text}
-        </p>
-      )}
-    </div>
-  )
-}
 
 // This browser's key, shown as a code (contexts/device.ts). Typed into any
 // browser, it opens this same closet: that's how a cleared browser gets its
@@ -320,8 +225,6 @@ function SettingsModal({
           </div>
         </div>
 
-        <div className="border-t border-black/10 dark:border-white/10" />
-        <AiSection />
         <div className="border-t border-black/10 dark:border-white/10" />
         <RecoveryCodeSection />
       </div>

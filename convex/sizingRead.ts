@@ -17,7 +17,6 @@ import { action } from "./_generated/server"
 import { ConvexError, v } from "convex/values"
 import type { GenericActionCtx } from "convex/server"
 import { internal } from "./_generated/api"
-import { requireAi } from "./ai"
 import type { DataModel, Id } from "./_generated/dataModel"
 import {
   CANONICAL_MEASUREMENTS,
@@ -134,12 +133,10 @@ const MAX_IMAGE_BYTES = 3_600_000
 export const readChart = action({
   args: { device: v.string(), id: v.id("sizeCharts") },
   handler: async (ctx, args): Promise<{ ok: boolean; error?: string }> => {
-    // Only the chart's own device can have it read, and only with AI on.
-    // Checked before the try below, so a refusal is never written onto the
-    // chart as a read error.
+    // Only the chart's own device can have it read. Checked before the try
+    // below, so a refusal is never written onto the chart as a read error.
     const chart = await ctx.runQuery(internal.sizing.loadChart, { id: args.id })
     if (!chart || chart.owner !== args.device) throw new ConvexError("Chart not found")
-    await requireAi(ctx, args.device)
     try {
       return await readChartInner(ctx, args.id)
     } catch (error) {

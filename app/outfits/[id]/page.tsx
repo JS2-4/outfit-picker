@@ -3,7 +3,7 @@
 import { useEffect, useState } from "react"
 import Link from "next/link"
 import { useParams, useRouter } from "next/navigation"
-import { useAi, useDeviceAction, useDeviceQuery } from "@/contexts/device"
+import { useDeviceAction, useDeviceQuery } from "@/contexts/device"
 import { api } from "@/convex/_generated/api"
 import { Id } from "@/convex/_generated/dataModel"
 
@@ -28,8 +28,6 @@ export default function OutfitDetailPage() {
   const id = params.id as Id<"outfits">
   const outfit = useDeviceQuery(api.outfits.getOutfit, { id })
   const analyzeOutfit = useDeviceAction(api.analyzeOutfit.analyzeOutfit)
-  // Scoring an outfit is AI, so it's only offered where AI is on (convex/ai.ts).
-  const ai = useAi()
   const [isAnalyzing, setIsAnalyzing] = useState(false)
   const [activeTab, setActiveTab] = useState<Tab>("strengths")
 
@@ -204,7 +202,7 @@ export default function OutfitDetailPage() {
                 {activeTab === "whenToWear" && <p className="text-sm">{outfit.whenToWear}</p>}
               </div>
             </div>
-          ) : ai.on ? (
+          ) : (
             <button
               onClick={handleAnalyze}
               disabled={isAnalyzing}
@@ -212,7 +210,7 @@ export default function OutfitDetailPage() {
             >
               {isAnalyzing ? "ANALYZING..." : "ANALYZE OUTFIT"}
             </button>
-          ) : null}
+          )}
         </div>
       </div>
     </main>

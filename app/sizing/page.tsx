@@ -10,7 +10,7 @@ import {
   useSyncExternalStore,
   type ReactNode,
 } from "react"
-import { useAi, useDeviceAction, useDeviceMutation, useDeviceQuery } from "@/contexts/device"
+import { useDeviceAction, useDeviceMutation, useDeviceQuery } from "@/contexts/device"
 import type { FunctionReturnType } from "convex/server"
 import { api } from "@/convex/_generated/api"
 import type { Doc, Id } from "@/convex/_generated/dataModel"
@@ -205,9 +205,6 @@ export default function SizingPage() {
   // sizingRead, not sizing: the reader runs on Convex's Node runtime and so
   // lives in its own file (see convex/sizingRead.ts).
   const readChart = useDeviceAction(api.sizingRead.readChart)
-  // Charts are read by AI, so adding one is only offered where AI is on
-  // (convex/ai.ts). Measurements, and charts already read, work everywhere.
-  const ai = useAi()
 
   // Which units to display in. The saved preference is the default, and this
   // override is set only when the toggle is actually clicked — so the page
@@ -503,11 +500,9 @@ export default function SizingPage() {
         <h1 className="pointer-events-none absolute inset-x-0 text-center text-xs tracking-widest">
           SIZING HELP
         </h1>
-        {ai.on && (
-          <HeaderActionButton label="ADD CHART" onClick={() => setShowAdd(true)}>
-            <PlusIcon />
-          </HeaderActionButton>
-        )}
+        <HeaderActionButton label="ADD CHART" onClick={() => setShowAdd(true)}>
+          <PlusIcon />
+        </HeaderActionButton>
       </header>
 
       {/* min-h-0 is what lets the two panes scroll independently: without it a
@@ -570,17 +565,7 @@ export default function SizingPage() {
             <p className="text-sm text-black/40 dark:text-white/40">Loading…</p>
           )}
 
-          {charts !== undefined && charts.length === 0 && ai.ready && !ai.on && (
-            <div className="animate-fade-in flex flex-1 flex-col items-center justify-center gap-3 rounded-lg border border-dashed border-black/15 px-8 py-20 text-center dark:border-white/15">
-              <span className="text-xs tracking-widest">SIZE CHARTS NEED AI</span>
-              <span className="max-w-sm text-[11px] leading-relaxed text-black/40 dark:text-white/40">
-                Charts are read by AI, which isn&apos;t on for this device. Your
-                measurements still save here.
-              </span>
-            </div>
-          )}
-
-          {charts !== undefined && charts.length === 0 && ai.on && (
+          {charts !== undefined && charts.length === 0 && (
             <button
               onClick={() => setShowAdd(true)}
               className="animate-fade-in flex flex-1 flex-col items-center justify-center gap-3 rounded-lg border border-dashed border-black/15 px-8 py-20 text-center transition-colors duration-200 hover:border-black/30 dark:border-white/15 dark:hover:border-white/30"

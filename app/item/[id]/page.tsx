@@ -3,7 +3,7 @@
 import { Suspense, useEffect, useRef, useState, ViewTransition, type ReactNode } from "react"
 import Link from "next/link"
 import { useParams, useRouter, useSearchParams } from "next/navigation"
-import { useAi, useDeviceAction, useDeviceMutation, useDeviceQuery } from "@/contexts/device"
+import { useDeviceAction, useDeviceMutation, useDeviceQuery } from "@/contexts/device"
 import { api } from "@/convex/_generated/api"
 import { Id } from "@/convex/_generated/dataModel"
 import { enhanceSavedPhoto, processPhoto } from "../../photoPipeline"
@@ -24,22 +24,19 @@ function PhotoVersionControls({
   version,
   busy,
   error,
-  canEnhance,
   onEnhance,
   onShow,
 }: {
   version: "ORIGINAL" | "ENHANCED" | null
   busy: boolean
   error: string | null
-  /** False on a device without AI: switching versions still works, making new ones doesn't. */
-  canEnhance: boolean
   onEnhance: () => void
   onShow: (version: "ORIGINAL" | "ENHANCED") => void
 }) {
   return (
     <div className="flex flex-col gap-1.5 text-[10px] tracking-widest">
       {version === null ? (
-        canEnhance && <button
+        <button
           type="button"
           onClick={onEnhance}
           disabled={busy}
@@ -73,16 +70,14 @@ function PhotoVersionControls({
               </button>
             ))}
           </div>
-          {canEnhance && (
-            <button
-              type="button"
-              onClick={onEnhance}
-              disabled={busy}
-              className="text-black/50 transition-colors duration-200 hover:text-black disabled:opacity-50 dark:text-white/50 dark:hover:text-white"
-            >
-              {busy ? "ENHANCING…" : "REDO"}
-            </button>
-          )}
+          <button
+            type="button"
+            onClick={onEnhance}
+            disabled={busy}
+            className="text-black/50 transition-colors duration-200 hover:text-black disabled:opacity-50 dark:text-white/50 dark:hover:text-white"
+          >
+            {busy ? "ENHANCING…" : "REDO"}
+          </button>
         </div>
       )}
       {error && (
@@ -680,8 +675,6 @@ function ItemDetailPageContent() {
   const enhancePhoto = useDeviceAction(api.enhance.enhancePhoto)
   const setEnhancedPhoto = useDeviceMutation(api.items.setEnhancedPhoto)
   const showPhotoVersion = useDeviceMutation(api.items.showPhotoVersion)
-  // Analysis and photo clean-up are only offered where AI is on (convex/ai.ts).
-  const ai = useAi()
   const [isAnalyzing, setIsAnalyzing] = useState(false)
   const [showDeleteConfirm, setShowDeleteConfirm] = useState(false)
   const [isDeleting, setIsDeleting] = useState(false)
@@ -975,7 +968,7 @@ function ItemDetailPageContent() {
     setIsSavingEdit(true)
     try {
       const photoOptions = {
-        enhance: editEnhance && ai.on,
+        enhance: editEnhance,
         category: editCategory,
         subcategory: editSubcategory,
         enhancePhoto,
@@ -1449,7 +1442,7 @@ function ItemDetailPageContent() {
             </details>
           )}
 
-          {ai.on && item && !item.analyzedAt && (
+          {item && !item.analyzedAt && (
             <button
               onClick={handleAnalyze}
               disabled={isAnalyzing}
@@ -1468,7 +1461,7 @@ function ItemDetailPageContent() {
               safe to remove the whole `{item && item.analyzedAt && (...)}`
               block below whenever you're done backfilling.
               ============================================================ */}
-          {ai.on && item && item.analyzedAt && (
+          {item && item.analyzedAt && (
             <button
               onClick={handleAnalyze}
               disabled={isAnalyzing}
@@ -1721,7 +1714,6 @@ function ItemDetailPageContent() {
                     version={item.frontPhotoVersion}
                     busy={photoBusy.front}
                     error={photoError.front}
-                    canEnhance={ai.on}
                     onEnhance={() => handleEnhanceSaved("front")}
                     onShow={(version) => handleShowVersion("front", version)}
                   />
@@ -1758,7 +1750,6 @@ function ItemDetailPageContent() {
                     version={item.backPhotoVersion}
                     busy={photoBusy.back}
                     error={photoError.back}
-                    canEnhance={ai.on}
                     onEnhance={() => handleEnhanceSaved("back")}
                     onShow={(version) => handleShowVersion("back", version)}
                   />
@@ -1768,7 +1759,7 @@ function ItemDetailPageContent() {
 
               {/* Only when there's a new photo for it to apply to. Same pill
                   switch as FLIP IMAGE above. */}
-              {ai.on && (editFrontImageFile || editBackImageFile) && (
+              {(editFrontImageFile || editBackImageFile) && (
                 <label className="flex items-center justify-between text-xs tracking-widest text-black/60 dark:text-white/60">
                   ENHANCE NEW PHOTOS
                   <button

@@ -164,10 +164,17 @@ export default defineSchema({
     analyzedAt: v.optional(v.number()),
     createdAt: v.number(),
 
+    // Set when the piece was added with CATEGORY or TYPE left on AUTO, so its
+    // first analysis files it from the photo before reading it (sortPiece in
+    // convex/analyze.ts): "CATEGORY" picks both, "TYPE" picks the type within
+    // the category given. Until then, category and subcategory hold where it
+    // was added from. Cleared once it's sorted.
+    autoSort: v.optional(v.union(v.literal("CATEGORY"), v.literal("TYPE"))),
+
     // The browser this piece belongs to: its private key (convex/device.ts).
     // Every function reads and writes only the caller's own documents, so
     // each device has a closet of its own. Optional because the closet from
-    // before each device got its own has none: unlocking AI hands it to that
+    // before each device got its own has none: claimOldCloset hands it to a
     // device (convex/ai.ts). The same goes for every table below.
     owner: v.optional(v.string()),
   }).index("by_owner", ["owner"]),
@@ -347,8 +354,9 @@ export default defineSchema({
     owner: v.optional(v.string()),
   }).index("by_owner", ["owner"]),
 
-  // Devices that have unlocked AI with the passcode (convex/ai.ts). Only
-  // these can run the features that cost money. Not part of a backup.
+  // From when AI took a passcode: the devices that had unlocked it. Nothing
+  // reads it any more, since AI is on for every device; it stays so rows
+  // already in it still have a table to belong to. Not part of a backup.
   unlockedDevices: defineTable({
     owner: v.string(),
     unlockedAt: v.number(),

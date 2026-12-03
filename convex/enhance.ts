@@ -1,7 +1,7 @@
 import { action, internalMutation } from "./_generated/server"
 import { internal } from "./_generated/api"
 import { v } from "convex/values"
-import { requireAi } from "./ai"
+import { ownerOf } from "./device"
 
 // The AI half of ENHANCE PHOTOS: turns a cut-out of a piece into a clean
 // product photo with Cloudflare Workers AI. The rest of the pipeline — the
@@ -206,7 +206,7 @@ export const enhancePhoto = action({
   },
   returns: v.object({ url: v.string() }),
   handler: async (ctx, args): Promise<{ url: string }> => {
-    await requireAi(ctx, args.device)
+    ownerOf(args.device)
     const accountId = process.env.CLOUDFLARE_ACCOUNT_ID
     const token = process.env.CLOUDFLARE_API_TOKEN
     if (!accountId || !token) {

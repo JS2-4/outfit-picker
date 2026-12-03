@@ -3,7 +3,7 @@ import type { Id, TableNames } from "./_generated/dataModel"
 import { paginationOptsValidator } from "convex/server"
 import { ConvexError, v } from "convex/values"
 import schema from "./schema"
-import { aiUnlocked, LIMITS, ownerOf } from "./device"
+import { LIMITS, ownerOf } from "./device"
 
 // BACKUP in the ☰ menu, modelled on the finance app's: EXPORT saves the whole
 // closet into one file on your device, IMPORT puts a backup's contents back
@@ -20,9 +20,9 @@ import { aiUnlocked, LIMITS, ownerOf } from "./device"
 // anyone having to remember this file. A backup that quietly left something
 // out would only be noticed when it was needed.
 
-// When the last backup was made, and which devices have AI unlocked: about
-// the device rather than its closet, so not part of a backup, and left as
-// they are by a restore.
+// When the last backup was made, and which devices unlocked AI when that
+// took a passcode (no longer read): about the device rather than its
+// closet, so not part of a backup, and left as they are by a restore.
 const NOT_BACKED_UP = new Set(["backupStatus", "unlockedDevices"])
 
 // One device's documents in a table. Every backed-up table has a by_owner
@@ -378,13 +378,10 @@ export const restoreBackup = mutation({
       if (incoming.has(table)) throw new ConvexError(`This backup has the "${table}" table twice`)
       incoming.set(table, docs.map((doc) => checkDoc(table, doc)))
     }
-    // A device without AI holds a limited closet (convex/device.ts), restored
-    // or not.
-    if (!(await aiUnlocked(ctx, owner))) {
-      for (const [table, limit] of Object.entries(LIMITS)) {
-        if ((incoming.get(table)?.length ?? 0) > limit) {
-          throw new ConvexError(`This backup is bigger than a device without AI can keep (${limit} ${table === "items" ? "pieces" : "size charts"})`)
-        }
+    // A device holds a limited closet (convex/device.ts), restored or not.
+    for (const [table, limit] of Object.entries(LIMITS)) {
+      if ((incoming.get(table)?.length ?? 0) > limit) {
+        throw new ConvexError(`This backup is bigger than a device can keep (${limit} ${table === "items" ? "pieces" : "size charts"})`)
       }
     }
 

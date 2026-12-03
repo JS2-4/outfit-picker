@@ -3,7 +3,6 @@
 import { useCallback, useSyncExternalStore } from "react"
 import { useAction, useMutation, useQuery } from "convex/react"
 import type { FunctionArgs, FunctionReference, FunctionReturnType } from "convex/server"
-import { api } from "@/convex/_generated/api"
 
 // This browser's private key. Every Convex call carries it, and the server
 // only ever shows a browser the closet that goes with its key, so each device
@@ -126,18 +125,4 @@ export function useDeviceAction<A extends Ref<"action">>(action: A) {
       device ? run({ ...args, device }) : notReady(),
     [device, run]
   )
-}
-
-/**
- * Whether AI is on for this device (convex/ai.ts). `ready` is false until the
- * server has said, and AI controls stay hidden until then, so they never
- * flash up on a device that turns out not to have it.
- */
-export function useAi(): { on: boolean; ready: boolean; configured: boolean } {
-  const status = useDeviceQuery(api.ai.aiStatus)
-  return {
-    on: status?.unlocked ?? false,
-    ready: status !== undefined,
-    configured: status?.configured ?? false,
-  }
 }

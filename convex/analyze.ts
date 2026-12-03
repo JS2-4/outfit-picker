@@ -3,7 +3,6 @@
 import { action } from "./_generated/server"
 import { v } from "convex/values"
 import { api, internal } from "./_generated/api"
-import { requireAi } from "./ai"
 
 const MODEL = "claude-haiku-4-5-20251001"
 
@@ -972,14 +971,161 @@ function resolveFragranceProfile(candidate: any): {
   }
 }
 
+// ---- sorting a piece added on AUTO ----------------------------------------
+// The Add Item form leaves CATEGORY and TYPE on AUTO unless they're picked,
+// and the piece's first analysis files it from the photo (autoSort in
+// convex/schema.ts). The types are kept in step with subcategoryOptions in
+// app/page.tsx, in the same order; the notes are only there for the names
+// that don't explain themselves.
+const SORT_OPTIONS: Record<string, { label: string; types: [type: string, note?: string][] }> = {
+  SHIRTS: {
+    label: "tops",
+    types: [
+      ["T-SHIRTS", "short-sleeved tees"],
+      ["LONG SLEEVE", "long-sleeved tops that don't button down the front"],
+      ["BUTTON UP", "shirts that button down the front"],
+      ["OTHER", "any other top, like a polo or a tank top"],
+    ],
+  },
+  PANTS: {
+    label: "anything worn on the legs",
+    types: [["LONG PANTS", "jeans, trousers, cargos, joggers"], ["SHORTS"], ["OTHER"]],
+  },
+  SHOES: {
+    label: "footwear",
+    types: [["SNEAKERS"], ["BOOTS"], ["SANDALS"], ["SLIDES"], ["OTHER", "like loafers, dress shoes or heels"]],
+  },
+  OUTERWEAR: {
+    label: "outer layers",
+    types: [
+      ["HOODIES", "hooded sweatshirts, pullover or zip-up"],
+      ["JACKETS"],
+      ["VESTS", "sleeveless outer layers"],
+      ["COATS", "longer, heavier layers like overcoats and parkas"],
+    ],
+  },
+  ACCESSORIES: {
+    label: "accessories",
+    types: [["BELTS"], ["SUNGLASSES"], ["HATS"], ["JEWELRY"], ["FRAGRANCES", "perfume and cologne"], ["OTHER"]],
+  },
+}
+
+function sortingList(onlyCategory: string | null): string {
+  return Object.entries(SORT_OPTIONS)
+    .filter(([category]) => onlyCategory === null || category === onlyCategory)
+    .map(([category, { label, types }]) => {
+      const typeList = types.map(([type, note]) => (note ? `${type} (${note})` : type)).join(", ")
+      return `${category}, ${label}: ${typeList}`
+    })
+    .join("\n")
+}
+
+/**
+ * Which category and type the piece in the photo belongs under. Given a
+ * category, only the type is picked, within it. Null when two tries don't
+ * produce an answer from the list; the piece then stays where it was added.
+ */
+async function sortPiece(
+  apiKey: string,
+  base64Image: string,
+  contentType: string,
+  category: string | null
+): Promise<{ category: string; subcategory: string } | null> {
+  const prompt =
+    category === null
+      ? `This photo shows one piece from someone's closet. Say which category it goes in, and which of that category's types it is, choosing only from this list:\n\n${sortingList(null)}\n\nRespond with ONLY valid JSON, no other text, in exactly this shape: {"category": "PANTS", "type": "LONG PANTS"}`
+      : `This photo shows one piece from someone's closet, filed under ${category}. Say which of that category's types it is, choosing only from this list:\n\n${sortingList(category)}\n\nRespond with ONLY valid JSON, no other text, in exactly this shape: {"type": "______"}`
+  let correction = ""
+  for (let attempt = 1; attempt <= 2; attempt++) {
+    const response = await fetch("https://api.anthropic.com/v1/messages", {
+      method: "POST",
+      headers: {
+        "x-api-key": apiKey,
+        "anthropic-version": "2023-06-01",
+        "content-type": "application/json",
+      },
+      body: JSON.stringify({
+        model: MODEL,
+        max_tokens: 100,
+        messages: [
+          {
+            role: "user",
+            content: [
+              { type: "image", source: { type: "base64", media_type: contentType, data: base64Image } },
+              { type: "text", text: correction + prompt },
+            ],
+          },
+        ],
+      }),
+    })
+    if (!response.ok) throw new Error(`Claude API error: ${await response.text()}`)
+    const data = await response.json()
+    const blocks: { type?: unknown; text?: unknown }[] = Array.isArray(data?.content) ? data.content : []
+    const text = blocks
+      .map((block) => (block.type === "text" && typeof block.text === "string" ? block.text : ""))
+      .join("")
+    let answer: { category?: unknown; type?: unknown } | null = null
+    try {
+      answer = JSON.parse(text.replace(/```json\n?|```/g, "").trim())
+    } catch {
+      answer = null
+    }
+    const pickedCategory = category ?? String(answer?.category ?? "").trim().toUpperCase()
+    const pickedType = String(answer?.type ?? "").trim().toUpperCase()
+    if (SORT_OPTIONS[pickedCategory]?.types.some(([type]) => type === pickedType)) {
+      return { category: pickedCategory, subcategory: pickedType }
+    }
+    correction = `IMPORTANT CORRECTION: your previous answer wasn't a category and type from the list. Use them exactly as they're spelled there.\n\n`
+  }
+  return null
+}
+
 export const analyzeItem = action({
   args: { device: v.string(), id: v.id("items") },
-  handler: async (ctx, args) => {
-    await requireAi(ctx, args.device)
+  // Where the piece is filed once analysis is done, which is news when it was
+  // added on AUTO.
+  returns: v.object({ category: v.string(), subcategory: v.optional(v.string()) }),
+  // Typed by hand: inferring it would go through api.items.getItem, whose type
+  // includes this function's, and TypeScript gives up on the loop.
+  handler: async (ctx, args): Promise<{ category: string; subcategory?: string }> => {
     // getItem only finds the piece for its own device.
-    const item = await ctx.runQuery(api.items.getItem, { device: args.device, id: args.id })
-    if (!item || !item.frontImageUrl) {
+    const found = await ctx.runQuery(api.items.getItem, { device: args.device, id: args.id })
+    if (!found || !found.frontImageUrl) {
       throw new Error("This item has no front photo to analyze")
+    }
+
+    const apiKey = process.env.ANTHROPIC_API_KEY
+    if (!apiKey) {
+      throw new Error(
+        "ANTHROPIC_API_KEY is not set. Run: npx convex env set ANTHROPIC_API_KEY sk-ant-..."
+      )
+    }
+
+    // The plain cut-out when the photo on show is an AI clean-up (see
+    // convex/enhance.ts). The clean-up redraws the piece under studio light,
+    // and its colours are the model's idea of the piece; the original's are
+    // the photographed ones, and colour is most of what this reads.
+    const imageResponse = await fetch(found.frontOriginalImageUrl ?? found.frontImageUrl)
+    const contentType = imageResponse.headers.get("content-type") || "image/jpeg"
+    const buffer = await imageResponse.arrayBuffer()
+    const base64Image = Buffer.from(buffer).toString("base64")
+
+    // A piece added on AUTO is sorted first, so that everything below reads
+    // it as what it actually is: the questions asked depend on the category.
+    // When sorting can't settle on an answer, the piece stays where it was
+    // added, and stops waiting to be sorted.
+    let item = found
+    if (found.autoSort) {
+      const sorted = await sortPiece(
+        apiKey,
+        base64Image,
+        contentType,
+        found.autoSort === "TYPE" ? found.category : null
+      )
+      const category = sorted?.category ?? found.category
+      const subcategory = sorted?.subcategory ?? found.subcategory
+      await ctx.runMutation(internal.items.applySort, { id: found._id, category, subcategory })
+      item = { ...found, category, subcategory, autoSort: undefined }
     }
 
     // Footwear gets one extra question (facing direction) so the grid and
@@ -1017,22 +1163,6 @@ export const analyzeItem = action({
     // app/item/[id]/page.tsx, which decides which panel to render.
     const wantsFragranceProfile =
       item.category === "ACCESSORIES" && item.subcategory === "FRAGRANCES"
-
-    // The plain cut-out when the photo on show is an AI clean-up (see
-    // convex/enhance.ts). The clean-up redraws the piece under studio light,
-    // and its colours are the model's idea of the piece; the original's are
-    // the photographed ones, and colour is most of what this reads.
-    const imageResponse = await fetch(item.frontOriginalImageUrl ?? item.frontImageUrl)
-    const contentType = imageResponse.headers.get("content-type") || "image/jpeg"
-    const buffer = await imageResponse.arrayBuffer()
-    const base64Image = Buffer.from(buffer).toString("base64")
-
-    const apiKey = process.env.ANTHROPIC_API_KEY
-    if (!apiKey) {
-      throw new Error(
-        "ANTHROPIC_API_KEY is not set. Run: npx convex env set ANTHROPIC_API_KEY sk-ant-..."
-      )
-    }
 
     let silhouetteGuidance = GENERIC_SILHOUETTE_GUIDANCE
     if (item.category === "SHIRTS") {
@@ -1545,5 +1675,6 @@ For the fragrance fields, follow the fragrance instructions above. Write "fragra
           }
         : {}),
     })
+    return { category: item.category, subcategory: item.subcategory }
   },
 })

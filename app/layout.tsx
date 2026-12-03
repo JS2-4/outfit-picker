@@ -73,8 +73,14 @@ export const metadata: Metadata = {
 
 export default function RootLayout({ children }: LayoutProps<"/">) {
   return (
+    // suppressHydrationWarning because the script below changes this very
+    // element before React hydrates it: "dark" on the class and data-font.
+    // Without it, every load with either setting stored reports a hydration
+    // mismatch (the "1 Issue" in the dev overlay). It covers this element's
+    // own attributes only, nothing inside it.
     <html
       lang="en"
+      suppressHydrationWarning
       className={`${geistSans.variable} ${geistMono.variable} ${outfit.variable} ${jakarta.variable} ${varela.variable} h-full antialiased`}
     >
       <head>

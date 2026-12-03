@@ -1,67 +1,53 @@
-import { internalQuery, mutation, query, type ActionCtx, type MutationCtx } from "./_generated/server"
-import { internal } from "./_generated/api"
+import { internalMutation, query, type MutationCtx } from "./_generated/server"
 import { ConvexError, v } from "convex/values"
-import { aiUnlocked, ownerOf } from "./device"
+import { ownerOf } from "./device"
 
 // The AI features (piece analysis, outfit scores, size-chart reading, photo
-// clean-up) run on the owner's Anthropic and Cloudflare accounts, so on a
-// public site they're off unless a device is unlocked. That happens once, in
-// SETTINGS, with the passcode set by:
-//
-//   npx convex env set AI_PASSCODE '<12 or more characters>'
-//
-// The passcode is only ever compared here, never stored; what's kept is which
-// devices have unlocked. Everyone else gets the whole closet, without AI.
-//
-// Unlocking also hands anything without an owner (the closet as it was before
-// each device got its own) to the device that unlocks.
+// clean-up) are on for every device, and run on the owner's Anthropic and
+// Cloudflare accounts. There used to be a passcode for them; what's left of
+// that here is the way to bring back the closet from before each device had
+// its own.
 
-// Long enough that guessing it by calling unlockAi over and over is hopeless.
-const MIN_PASSCODE = 12
-
-function configuredPasscode(): string | null {
-  const passcode = process.env.AI_PASSCODE ?? ""
-  return passcode.length >= MIN_PASSCODE ? passcode : null
-}
-
-// Compares every character whatever the input, so how long a wrong guess
-// takes says nothing about how much of it was right.
-function samePasscode(given: string, expected: string): boolean {
-  let difference = given.length ^ expected.length
-  for (let i = 0; i < expected.length; i++) {
-    difference |= (given.charCodeAt(i) || 0) ^ expected.charCodeAt(i)
-  }
-  return difference === 0
-}
-
+// For clients from before AI was on for everyone, which still ask. Every
+// device has it now, so the answer is always yes. Safe to remove once no
+// copy of the old site is open anywhere.
 export const aiStatus = query({
   args: { device: v.string() },
   returns: v.object({ unlocked: v.boolean(), configured: v.boolean() }),
-  handler: async (ctx, args) => {
-    const owner = ownerOf(args.device)
-    return { unlocked: await aiUnlocked(ctx, owner), configured: configuredPasscode() !== null }
+  handler: async (_ctx, args) => {
+    ownerOf(args.device)
+    return { unlocked: true, configured: true }
   },
 })
 
-export const unlockAi = mutation({
-  args: { device: v.string(), passcode: v.string() },
-  // How many documents of the closet from before moved to this device.
+// Hands the closet from before each device had its own (documents with no
+// owner, hidden from everyone) to the device whose recovery code is given.
+// Internal, so only someone with access to the deployment can run it, from
+// the terminal:
+//
+//   npx convex run ai:claimOldCloset '{"code": "XXXXX-XXXXX-XXXXX-XXXXX-XXXXX"}'
+//
+// with the code from SETTINGS → RECOVERY CODE. Run it again until it says 0
+// if the closet is big; each run moves up to CLAIM_BATCH of each table.
+export const claimOldCloset = internalMutation({
+  args: { code: v.string() },
   returns: v.object({ moved: v.number() }),
   handler: async (ctx, args) => {
-    const owner = ownerOf(args.device)
-    const expected = configuredPasscode()
-    if (!expected) {
-      throw new ConvexError("AI isn't set up yet: set AI_PASSCODE in Convex, 12 characters or more")
+    // Read the way SETTINGS reads a typed code (parseRecoveryCode in
+    // contexts/device.ts): dashes and case don't matter, O is 0, I and L are 1.
+    const key = args.code
+      .toUpperCase()
+      .replace(/[^0-9A-Z]/g, "")
+      .replace(/O/g, "0")
+      .replace(/[IL]/g, "1")
+    if (!/^[0-9A-HJKMNP-TV-Z]{25}$/.test(key)) {
+      throw new ConvexError("That isn't a recovery code. Copy it from SETTINGS → RECOVERY CODE.")
     }
-    if (!samePasscode(args.passcode, expected)) throw new ConvexError("That passcode isn't right")
-    if (!(await aiUnlocked(ctx, owner))) {
-      await ctx.db.insert("unlockedDevices", { owner, unlockedAt: Date.now() })
-    }
-    return { moved: await claimUnowned(ctx, owner) }
+    return { moved: await claimUnowned(ctx, ownerOf(key)) }
   },
 })
 
-// In batches, so a closet of any size moves over a few unlocks rather than
+// In batches, so a closet of any size moves over a few runs rather than
 // overrunning one transaction. A real one moves in the first.
 const CLAIM_BATCH = 2000
 
@@ -108,16 +94,4 @@ async function claimUnowned(ctx: MutationCtx, owner: string): Promise<number> {
     }
   }
   return moved
-}
-
-export const isUnlocked = internalQuery({
-  args: { device: v.string() },
-  returns: v.boolean(),
-  handler: async (ctx, args) => await aiUnlocked(ctx, ownerOf(args.device)),
-})
-
-/** For actions: throws unless the calling device has unlocked AI. */
-export async function requireAi(ctx: ActionCtx, device: string): Promise<void> {
-  const unlocked: boolean = await ctx.runQuery(internal.ai.isUnlocked, { device })
-  if (!unlocked) throw new ConvexError("AI isn't on for this device. Unlock it in SETTINGS.")
 }

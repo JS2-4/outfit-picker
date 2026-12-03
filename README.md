@@ -12,7 +12,8 @@ Built with Next.js, Convex and the Anthropic API.
 ## What it does
 
 - **Catalogue.** Upload a photo; the background is removed in the browser and
-  the garment is filed by category and type.
+  the garment is filed by category and type, which AI picks from the photo
+  unless you choose them.
 - **Analyse.** Claude tags colour, material, silhouette and brand, and suggests
   complementary colours for the rest of an outfit.
 - **Fragrances** get their own treatment: note pyramid, longevity, projection,
@@ -66,8 +67,6 @@ npx convex env set ANTHROPIC_API_KEY sk-ant-...
 # Optional, for ENHANCE PHOTOS (Cloudflare Workers AI, free daily allowance):
 npx convex env set CLOUDFLARE_ACCOUNT_ID <account id>
 npx convex env set CLOUDFLARE_API_TOKEN <token with Workers AI permission>
-# The passcode that turns AI on for a device (12 characters or more):
-npx convex env set AI_PASSCODE '<passcode>'
 ```
 
 ### Closets, devices and AI
@@ -82,15 +81,16 @@ else's.
   browser, it opens the same closet: that's how a browser whose data was
   cleared gets its closet back, and how two devices can share one. Keep it
   private, since it's the key to the closet.
-- **AI.** Analysis, outfit scores, size-chart reading and photo clean-up run on
-  your Anthropic and Cloudflare accounts, so they're off on a device until it's
-  unlocked in SETTINGS with `AI_PASSCODE` (`convex/ai.ts`). Everywhere else
-  the app works without them, and devices without AI can keep up to 300
+- **AI.** Analysis, outfit scores, size-chart reading and photo clean-up are on
+  for everyone, and run on your Anthropic and Cloudflare accounts, so anyone
+  with the link can use them on your bill. A monthly spend limit in the
+  Anthropic console caps what that can cost. Each device can keep up to 300
   pieces and 30 size charts, so nobody passing through can fill your free
   Convex storage.
 - **The closet from before.** Documents from before each device had its own
-  closet have no owner and are hidden from everyone. The first device to
-  unlock AI takes them over.
+  closet have no owner and are hidden from everyone. To bring them into your
+  closet, copy its recovery code from SETTINGS and run
+  `npx convex run ai:claimOldCloset '{"code": "XXXXX-XXXXX-XXXXX-XXXXX-XXXXX"}'`.
 - **Backups** are of one device's closet and can be restored on any device,
   or on another copy of the app.
 
@@ -118,15 +118,15 @@ It deploys to Vercel as an ordinary Next.js project:
 3. Deploy. The build fetches the background-removal model the same way
    `npm run build` does locally, and every push to `main` deploys again.
 
-The API keys and `AI_PASSCODE` stay on the Convex deployment; Vercel never
-needs them. With the URL from `.env.local`, the site uses the same Convex
+The API keys stay on the Convex deployment; Vercel never needs them. With the URL from `.env.local`, the site uses the same Convex
 deployment as `npx convex dev`, and Convex's guide to hosting on Vercel covers
 giving it a production deployment of its own. Changes under `convex/` go live
 when `npx convex dev` pushes them, not when Vercel builds, so push both when a
 change touches both.
 
-The site can be public: each visitor gets a closet of their own, and AI only
-runs on devices unlocked with the passcode (see "Closets, devices and AI").
+The site can be public: each visitor gets a closet of their own, and the AI
+features run for all of them on your accounts (see "Closets, devices and
+AI").
 
 ## Status
 

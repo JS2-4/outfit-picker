@@ -113,6 +113,8 @@ export const createItem = mutation({
     materialHint: v.optional(v.string()),
     silhouetteHint: v.optional(v.string()),
     itemValue: v.optional(v.string()),
+    // Left on AUTO in the form: analysis sorts the piece (see the schema).
+    autoSort: v.optional(v.union(v.literal("CATEGORY"), v.literal("TYPE"))),
   },
   handler: async (ctx, args) => {
     const owner = ownerOf(args.device)
@@ -121,6 +123,7 @@ export const createItem = mutation({
       owner,
       category: args.category,
       subcategory: args.subcategory,
+      autoSort: args.autoSort,
       code: args.code,
       name: args.name,
       frontImageId: args.frontImageId,
@@ -362,6 +365,52 @@ export const showPhotoVersion = mutation({
       args.id,
       args.side === "front" ? { frontImageId: target } : { backImageId: target }
     )
+    return null
+  },
+})
+
+// The code prefix of each category, as the closet hands them out
+// (categoryPrefix in app/page.tsx).
+const CODE_PREFIX: Record<string, string> = {
+  SHIRTS: "SH",
+  PANTS: "PT",
+  SHOES: "SN",
+  OUTERWEAR: "JK",
+  ACCESSORIES: "AC",
+}
+
+// Files a piece added on AUTO under what its photo shows (sortPiece in
+// convex/analyze.ts), and stops it waiting to be sorted. Moving to another
+// category also gives it that category's next code, in the same shape as one
+// added there directly ("PT-03"): one past the highest already in use, so it
+// can't repeat a code.
+export const applySort = internalMutation({
+  args: { id: v.id("items"), category: v.string(), subcategory: v.optional(v.string()) },
+  returns: v.null(),
+  handler: async (ctx, args) => {
+    const item = await ctx.db.get("items", args.id)
+    if (!item) return null
+    if (args.category === item.category) {
+      await ctx.db.patch("items", args.id, { subcategory: args.subcategory, autoSort: undefined })
+      return null
+    }
+    const prefix = CODE_PREFIX[args.category] ?? args.category.slice(0, 2)
+    const closet = await ctx.db
+      .query("items")
+      .withIndex("by_owner", (q) => q.eq("owner", item.owner))
+      .collect()
+    let highest = 0
+    for (const other of closet) {
+      if (other.category !== args.category || !other.code.startsWith(`${prefix}-`)) continue
+      const number = Number(other.code.slice(prefix.length + 1))
+      if (Number.isInteger(number) && number > highest) highest = number
+    }
+    await ctx.db.patch("items", args.id, {
+      category: args.category,
+      subcategory: args.subcategory,
+      code: `${prefix}-${String(highest + 1).padStart(2, "0")}`,
+      autoSort: undefined,
+    })
     return null
   },
 })

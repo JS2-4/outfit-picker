@@ -3,19 +3,11 @@
 import { Suspense, useEffect, useRef, useState, ViewTransition } from "react"
 import { useSearchParams } from "next/navigation"
 import Link from "next/link"
-import { useAi, useDeviceAction, useDeviceMutation, useDeviceQuery } from "@/contexts/device"
+import { useDeviceAction, useDeviceMutation, useDeviceQuery } from "@/contexts/device"
 import { api } from "@/convex/_generated/api"
 import { MenuPanel } from "@/components/MenuPanel"
 import { HeaderActionButton, PlusIcon } from "@/components/HeaderActionButton"
-import {
-  CameraIcon,
-  CheckIcon,
-  ChevronDownIcon,
-  ChevronRightIcon,
-  CloseIcon,
-  PencilIcon,
-  TagIcon,
-} from "@/components/icons"
+import { CameraIcon, ChevronRightIcon, CloseIcon, PencilIcon } from "@/components/icons"
 import { usePendingUploads } from "./PendingUploadsContext"
 import { processPhoto } from "./photoPipeline"
 
@@ -65,13 +57,11 @@ const subcategoryOptions: Record<Category, string[]> = {
 
 // Template photo per (category, subcategory) — same map as in
 // app/item/[id]/page.tsx (duplicated here since there's no shared utils
-// module yet). Used below as the thumbnail beside each TYPE in the Add Item
-// form's picker, so you see an example of what goes under each one before
-// uploading your own photo. Plain
-// <img> tags pointing at static files under public/subcategory-templates/,
+// module yet). Used below for the shape of a piece's loading tile (see
+// categoryIconMaskUrl). Static files under public/subcategory-templates/,
 // not imports, so a photo can be swapped just by replacing the file at the
 // same path. Subcategories with no entry here (T-SHIRTS, LONG PANTS, every
-// OTHER, JACKETS) simply have no preview yet.
+// OTHER, JACKETS) take their category's shape instead.
 const subcategoryTemplateImages: Partial<Record<Category, Partial<Record<string, string>>>> = {
   SHIRTS: {
     "LONG SLEEVE": "/subcategory-templates/shirts-long-sleeve.png",
@@ -161,6 +151,32 @@ function ChoiceRow({
         </button>
       )}
     </div>
+  )
+}
+
+/** One choice in a row of them, like CATEGORY's. */
+function Chip({
+  active,
+  onClick,
+  children,
+}: {
+  active: boolean
+  onClick: () => void
+  children: React.ReactNode
+}) {
+  return (
+    <button
+      type="button"
+      aria-pressed={active}
+      onClick={onClick}
+      className={`rounded-full border px-2.5 py-1 text-[10px] tracking-widest transition-colors duration-150 ${
+        active
+          ? "border-black bg-black text-white dark:border-neutral-200 dark:bg-neutral-200 dark:text-black"
+          : "border-black/10 text-black/60 hover:text-black dark:border-white/10 dark:text-white/60 dark:hover:text-white"
+      }`}
+    >
+      {children}
+    </button>
   )
 }
 
@@ -462,15 +478,17 @@ function HomePageContent() {
   )
   const [showAddForm, setShowAddForm] = useState(false)
   const [newItemName, setNewItemName] = useState("")
-  const [newItemCategory, setNewItemCategory] = useState<Category>("SHIRTS")
-  const [newItemSubcategory, setNewItemSubcategory] = useState<string>(subcategoryOptions.SHIRTS[0])
-  // Remembers the last TYPE (subcategory) actually used in a submitted add
-  // per category — e.g. once you've added a SHORTS item, opening the Add
-  // Item form for PANTS again defaults TYPE to SHORTS instead of resetting
-  // to LONG PANTS (that category's first option) every time. Updated in
-  // handleAddItem right as a submission starts; read from
-  // openAddFormForActiveCategory and the CATEGORY select's onChange below,
-  // both of which otherwise just reset TYPE to subcategoryOptions[...][0].
+  // The Add Item form's CATEGORY and TYPE, in its ADDITIONAL DETAILS. null is
+  // AUTO: the piece's first analysis files it from the photo (autoSort in
+  // convex/schema.ts). Until then it sits under the tab it was added from
+  // (see addFormCategory below).
+  const [newItemCategory, setNewItemCategory] = useState<Category | null>(null)
+  const [newItemSubcategory, setNewItemSubcategory] = useState<string | null>(null)
+  // Remembers the last TYPE (subcategory) actually picked in a submitted add
+  // per category — e.g. once you've added a SHORTS item, a PANTS piece that
+  // can't be sorted (saved without a photo) goes under SHORTS rather than
+  // that category's first option. Updated in handleAddItem right as a
+  // submission starts.
   const [lastSubcategoryByCategory, setLastSubcategoryByCategory] = useState<
     Partial<Record<Category, string>>
   >({})
@@ -481,9 +499,7 @@ function HomePageContent() {
   const [itemValue, setItemValue] = useState("")
   const [frontPreviewUrl, setFrontPreviewUrl] = useState<string | null>(null)
   const [backPreviewUrl, setBackPreviewUrl] = useState<string | null>(null)
-  // The Add Item modal's category/type picker (the pill in its header) and
-  // its ADDITIONAL DETAILS section, each folded away until asked for.
-  const [addPickerOpen, setAddPickerOpen] = useState(false)
+  // The Add Item modal's ADDITIONAL DETAILS, folded away until asked for.
   const [addDetailsOpen, setAddDetailsOpen] = useState(false)
   // Hidden file inputs behind the modal's photo rows.
   const frontPhotoInput = useRef<HTMLInputElement>(null)
@@ -565,14 +581,12 @@ function HomePageContent() {
     return () => URL.revokeObjectURL(url)
   }, [backImageFile])
 
-  // Lets ESC close whichever overlay is on top: the Add Item modal's type
-  // picker first, then the modal itself, then the SORT BY dropdown.
+  // Lets ESC close whichever overlay is on top: the Add Item modal first,
+  // then the SORT BY dropdown.
   useEffect(() => {
     function handleKeyDown(e: KeyboardEvent) {
       if (e.key !== "Escape") return
-      if (showAddForm && addPickerOpen) {
-        setAddPickerOpen(false)
-      } else if (showAddForm) {
+      if (showAddForm) {
         setShowAddForm(false)
         setAddDetailsOpen(false)
       } else if (showSortMenu) {
@@ -581,7 +595,7 @@ function HomePageContent() {
     }
     document.addEventListener("keydown", handleKeyDown)
     return () => document.removeEventListener("keydown", handleKeyDown)
-  }, [showAddForm, showSortMenu, addPickerOpen])
+  }, [showAddForm, showSortMenu])
 
   // Focuses the search input the moment it expands, so pressing the search
   // icon lands you straight into typing.
@@ -629,9 +643,6 @@ function HomePageContent() {
   const enhancePhoto = useDeviceAction(api.enhance.enhancePhoto)
   const toggleFavorite = useDeviceMutation(api.items.toggleFavorite)
   const deleteItem = useDeviceMutation(api.items.deleteItem)
-  // Analysis and photo clean-up only run on a device with AI on (convex/ai.ts);
-  // elsewhere a piece is saved as it is, with no AI controls on show.
-  const ai = useAi()
 
   // Item pending delete-confirmation from the grid's delete button. Holds
   // the whole item (not just an id) so the confirmation dialog can show its
@@ -732,27 +743,43 @@ function HomePageContent() {
   // the grid remounted, e.g. from switching category tabs).
   const pendingStagger = 150
 
-  function openAddFormForActiveCategory() {
-    setNewItemCategory(activeCategory)
-    setNewItemSubcategory(lastSubcategoryByCategory[activeCategory] ?? subcategoryOptions[activeCategory][0])
+  // What the Add Item form files the piece under. On AUTO, that's where it
+  // waits until analysis has read the photo: the tab you're on, with the type
+  // you last added there. A piece saved without a photo stays there.
+  const addFormCategory: Category = newItemCategory ?? activeCategory
+  const addFormSubcategory: string =
+    newItemSubcategory ?? lastSubcategoryByCategory[addFormCategory] ?? subcategoryOptions[addFormCategory][0]
+  const addFormCategoryAuto = newItemCategory === null
+  const addFormTypeAuto = newItemSubcategory === null
+
+  // The tab on show, for handleAddItem to read once a sorted piece has been
+  // filed, long after the render it started in.
+  const activeCategoryRef = useRef(activeCategory)
+  useEffect(() => {
+    activeCategoryRef.current = activeCategory
+  }, [activeCategory])
+
+  // Category and type start on AUTO each time, so a choice made for an
+  // earlier piece can't quietly file this one.
+  function openAddForm() {
+    setNewItemCategory(null)
+    setNewItemSubcategory(null)
     setShowAddForm(true)
   }
 
-  // Closing also folds the picker and the details away, so the form opens
-  // tidy next time (it stays mounted, for its exit animation).
+  // Closing also folds the details away, so the form opens tidy next time
+  // (it stays mounted, for its exit animation).
   function closeAddForm() {
     setShowAddForm(false)
-    setAddPickerOpen(false)
     setAddDetailsOpen(false)
   }
 
-  // TYPE options are category-specific, so a type from the old category
-  // can't carry over. It falls back to the type last used for the new one
-  // (see lastSubcategoryByCategory), the same as opening the form fresh via
-  // openAddFormForActiveCategory, rather than always the first option.
-  function chooseAddCategory(category: Category) {
+  // TYPE options are category-specific, so picking a category puts TYPE
+  // back on its default for it: AUTO with AI, otherwise the type last used
+  // there (see lastSubcategoryByCategory).
+  function chooseAddCategory(category: Category | null) {
     setNewItemCategory(category)
-    setNewItemSubcategory(lastSubcategoryByCategory[category] ?? subcategoryOptions[category][0])
+    setNewItemSubcategory(null)
   }
 
   // Clicking the already-active subcategory clears the filter; clicking any
@@ -781,22 +808,35 @@ function HomePageContent() {
     e.preventDefault()
     setIsSubmitting(true)
 
-    const categoryForUpload = newItemCategory
-    const subcategoryForUpload = newItemSubcategory
+    const categoryForUpload = addFormCategory
+    const subcategoryForUpload = addFormSubcategory
+    // Left on AUTO, the piece is filed by its first analysis, which reads the
+    // front photo (see autoSort in convex/schema.ts). Until then it sits in
+    // categoryForUpload, the tab it was added from.
+    const autoSort = !frontImageFile
+      ? undefined
+      : addFormCategoryAuto
+        ? ("CATEGORY" as const)
+        : addFormTypeAuto
+          ? ("TYPE" as const)
+          : undefined
     const nameForUpload = newItemName || null
     const frontFile = frontImageFile
     const backFile = backImageFile
     const materialForUpload = materialHint || undefined
     const silhouetteForUpload = silhouetteHint || undefined
     const itemValueForUpload = itemValue || undefined
-    const enhanceForUpload = enhancePhotos && ai.on
+    const enhanceForUpload = enhancePhotos
 
-    // Remembers this TYPE as the one to default to next time the Add Item
-    // form opens for this same category — see lastSubcategoryByCategory
-    // above. Recorded here, right as the submission starts, rather than
-    // e.g. only after a successful upload — the choice was still real even
-    // if the upload happens to fail later.
-    setLastSubcategoryByCategory((prev) => ({ ...prev, [categoryForUpload]: subcategoryForUpload }))
+    // Remembers this TYPE as the one to default to next time a piece goes
+    // into this same category — see lastSubcategoryByCategory above. Only a
+    // type actually chosen, not one AUTO stands in for until analysis picks
+    // it. Recorded here, right as the submission starts, rather than e.g.
+    // only after a successful upload — the choice was still real even if the
+    // upload happens to fail later.
+    if (autoSort === undefined) {
+      setLastSubcategoryByCategory((prev) => ({ ...prev, [categoryForUpload]: subcategoryForUpload }))
+    }
 
     // Computed up front so the skeleton tile and the real item end up
     // showing the same code (e.g. "SH-03") instead of the placeholder
@@ -834,7 +874,11 @@ function HomePageContent() {
     addPendingUpload({
       localId,
       category: categoryForUpload,
-      subcategory: subcategoryForUpload,
+      // A piece still to be sorted has no particular type yet, so its tile
+      // takes the category's shape, or none at all while the category is
+      // open too.
+      subcategory: autoSort ? "" : subcategoryForUpload,
+      sorting: autoSort === "CATEGORY",
       code,
       name: nameForUpload,
       revealDelayMs,
@@ -849,6 +893,8 @@ function HomePageContent() {
     // removed by the time it fires.
     setTimeout(() => markRevealed(localId), revealDelayMs)
     setNewItemName("")
+    setNewItemCategory(null)
+    setNewItemSubcategory(null)
     setFrontImageFile(null)
     setBackImageFile(null)
     setMaterialHint("")
@@ -891,6 +937,7 @@ function HomePageContent() {
         materialHint: materialForUpload,
         silhouetteHint: silhouetteForUpload,
         itemValue: itemValueForUpload,
+        autoSort,
       })
 
       if (front) {
@@ -907,12 +954,22 @@ function HomePageContent() {
         // upload look like a failed one — the item just ends up shown
         // without AI-filled fields, same fallback as before this change.
         attachItemId(localId, newItemId)
-        if (ai.on) {
-          try {
-            await analyzeItem({ id: newItemId })
-          } catch (err) {
-            console.error("Analysis failed:", err)
+        try {
+          const filed = await analyzeItem({ id: newItemId })
+          // Sorted into another category: go and show it there, as a piece
+          // added there directly would be, unless you've moved to another
+          // tab since.
+          const filedCategory = filed.category as Category
+          if (
+            filedCategory !== categoryForUpload &&
+            categories.includes(filedCategory) &&
+            activeCategoryRef.current === categoryForUpload
+          ) {
+            setActiveCategory(filedCategory)
+            setActiveSubcategoryFilter(null)
           }
+        } catch (err) {
+          console.error("Analysis failed:", err)
         }
       }
     } catch (err) {
@@ -1046,7 +1103,7 @@ function HomePageContent() {
   )
 
   const addItemButton = (
-    <HeaderActionButton label="ADD ITEM" onClick={() => setShowAddForm(true)}>
+    <HeaderActionButton label="ADD ITEM" onClick={openAddForm}>
       <PlusIcon />
     </HeaderActionButton>
   )
@@ -1478,19 +1535,30 @@ function HomePageContent() {
                   would sweep the whole tile rather than the picture. The
                   silhouette shimmer inside still carries the loading state. */}
               <div className="relative flex aspect-square w-full items-center justify-center overflow-hidden">
-                <div className="relative h-full w-full" style={{ transform: `scale(${scale})` }}>
-                  <div
-                    className="absolute inset-0 bg-neutral-200 dark:bg-neutral-700"
-                    style={maskStyle(pending.category, pending.subcategory)}
-                  />
-                  <div
-                    className="animate-shimmer absolute inset-0"
-                    style={{
-                      ...maskStyle(pending.category, pending.subcategory),
-                      animationDelay: pending.revealed ? "0ms" : `${pending.revealDelayMs}ms`,
-                    }}
-                  />
-                </div>
+                {pending.sorting ? (
+                  // Not filed yet, so no garment's shape: a plain block until
+                  // analysis says what it is.
+                  <div className="relative h-1/2 w-1/2 overflow-hidden rounded-lg bg-neutral-200 dark:bg-neutral-700">
+                    <div
+                      className="animate-shimmer absolute inset-0"
+                      style={{ animationDelay: pending.revealed ? "0ms" : `${pending.revealDelayMs}ms` }}
+                    />
+                  </div>
+                ) : (
+                  <div className="relative h-full w-full" style={{ transform: `scale(${scale})` }}>
+                    <div
+                      className="absolute inset-0 bg-neutral-200 dark:bg-neutral-700"
+                      style={maskStyle(pending.category, pending.subcategory)}
+                    />
+                    <div
+                      className="animate-shimmer absolute inset-0"
+                      style={{
+                        ...maskStyle(pending.category, pending.subcategory),
+                        animationDelay: pending.revealed ? "0ms" : `${pending.revealDelayMs}ms`,
+                      }}
+                    />
+                  </div>
+                )}
               </div>
               {pending.name ? (
                 <span className="mt-3 truncate text-xs tracking-widest uppercase text-black/40 dark:text-white/40">
@@ -1530,7 +1598,7 @@ function HomePageContent() {
                at the tail of a grid that's still arriving. */
             key={gridEpoch}
             type="button"
-            onClick={openAddFormForActiveCategory}
+            onClick={openAddForm}
             className="animate-fade-in-up group flex flex-col rounded-xl border border-dashed border-black/15 p-3 transition-colors duration-150 hover:border-black/30 dark:border-white/15 dark:hover:border-white/30"
             style={{
               animationDelay: `${(() => {
@@ -1555,14 +1623,15 @@ function HomePageContent() {
         </section>
       </div>
 
-      {/* Add item modal, laid out like the finance app's ADD TRANSACTION: what
-          the piece is goes in the header pill, then a row for the photo and a
-          row for everything else, which folds open in place. Always mounted
-          (rather than conditionally rendered) so it can play an exit
-          animation instead of just vanishing; it's invisible and
-          non-interactive when closed. Clicking the backdrop closes it, and
-          the form stops that click from bubbling up, so a click inside never
-          does. ESC also closes it, wired up in the useEffect above. */}
+      {/* Add item modal, laid out like the finance app's ADD TRANSACTION: a
+          row for the photo, and a row for everything else, which folds open
+          in place. Category and type are in there too, on AUTO, so the first
+          screen is only ever the photo. Always mounted (rather than
+          conditionally rendered) so it can play an exit animation instead of
+          just vanishing; it's invisible and non-interactive when closed.
+          Clicking the backdrop closes it, and the form stops that click from
+          bubbling up, so a click inside never does. ESC also closes it, wired
+          up in the useEffect above. */}
       <div
         aria-hidden={!showAddForm}
         onClick={closeAddForm}
@@ -1580,103 +1649,9 @@ function HomePageContent() {
             showAddForm ? "scale-100 opacity-100" : "scale-95 opacity-0"
           }`}
         >
-          <div className="flex min-h-7 items-center justify-between gap-4">
-            <h2 id="add-item-title" className="shrink-0 text-xs tracking-widest">
-              ADD ITEM
-            </h2>
-
-            {/* What the piece is; tapping it opens the picker below. Opened
-                from the grid's + tile, it starts on the tab you're on with
-                the type you last added there (see
-                openAddFormForActiveCategory), so it rarely needs touching. */}
-            <button
-              type="button"
-              onClick={() => setAddPickerOpen((open) => !open)}
-              aria-expanded={addPickerOpen}
-              aria-controls="add-item-picker"
-              className={`flex min-w-0 items-center gap-2 rounded-full border px-3 py-1.5 text-[10px] tracking-widest transition-colors duration-150 ${
-                addPickerOpen
-                  ? "border-black bg-black text-white dark:border-neutral-200 dark:bg-neutral-200 dark:text-black"
-                  : "border-black/10 text-black/60 hover:text-black dark:border-white/10 dark:text-white/60 dark:hover:text-white"
-              }`}
-            >
-              <TagIcon className="h-3 w-3 shrink-0" />
-              <span className="truncate">
-                {categoryDisplayName(newItemCategory)} · {newItemSubcategory}
-              </span>
-              <ChevronDownIcon
-                className={`h-3 w-3 shrink-0 transition-transform duration-200 ${addPickerOpen ? "rotate-180" : ""}`}
-              />
-            </button>
-          </div>
-
-          {addPickerOpen && (
-            <div
-              id="add-item-picker"
-              className="animate-fade-in -mt-2 rounded-xl border border-black/10 dark:border-white/10"
-            >
-              <div className="flex flex-wrap gap-1.5 border-b border-black/10 p-3 dark:border-white/10">
-                {categories.map((category) => {
-                  const active = category === newItemCategory
-                  return (
-                    <button
-                      key={category}
-                      type="button"
-                      aria-pressed={active}
-                      onClick={() => chooseAddCategory(category)}
-                      className={`rounded-full px-2.5 py-1 text-[10px] tracking-widest transition-colors duration-150 ${
-                        active
-                          ? "bg-black text-white dark:bg-neutral-200 dark:text-black"
-                          : "text-black/50 hover:text-black dark:text-white/50 dark:hover:text-white"
-                      }`}
-                    >
-                      {categoryDisplayName(category)}
-                    </button>
-                  )
-                })}
-              </div>
-              {/* Each type with its template photo, where there is one (see
-                  subcategoryTemplateImages), as a reference for what goes
-                  where. Picking one closes the picker. */}
-              <ul className="max-h-60 overflow-y-auto py-1">
-                {subcategoryOptions[newItemCategory].map((subcategory) => {
-                  const template = getSubcategoryTemplateImage(newItemCategory, subcategory)
-                  const active = subcategory === newItemSubcategory
-                  return (
-                    <li key={subcategory}>
-                      <button
-                        type="button"
-                        aria-pressed={active}
-                        onClick={() => {
-                          setNewItemSubcategory(subcategory)
-                          setAddPickerOpen(false)
-                        }}
-                        className="flex w-full items-center gap-3 px-4 py-2 text-left transition-colors hover:bg-black/[0.03] dark:hover:bg-white/5"
-                      >
-                        <span className="flex h-10 w-10 shrink-0 items-center justify-center overflow-hidden rounded-md border border-black/10 bg-neutral-50 p-1 dark:border-white/10 dark:bg-neutral-800">
-                          {template ? (
-                            // The templates are black silhouettes, so dark
-                            // mode turns them white to keep them legible.
-                            <img src={template} alt="" className="h-full w-full object-contain dark:invert" />
-                          ) : (
-                            <TagIcon className="h-4 w-4 text-black/20 dark:text-white/20" />
-                          )}
-                        </span>
-                        <span
-                          className={`flex-1 text-xs tracking-widest ${
-                            active ? "" : "text-black/60 dark:text-white/60"
-                          }`}
-                        >
-                          {subcategory}
-                        </span>
-                        {active && <CheckIcon className="h-4 w-4 shrink-0" />}
-                      </button>
-                    </li>
-                  )
-                })}
-              </ul>
-            </div>
-          )}
+          <h2 id="add-item-title" className="text-xs tracking-widest">
+            ADD ITEM
+          </h2>
 
           {/* Behind the photo rows. On a phone these offer the camera as well
               as the photo library. Emptied after each pick, so picking the
@@ -1759,13 +1734,21 @@ function HomePageContent() {
                 </span>
                 <span className="min-w-0 flex-1">
                   <span className="block text-xs tracking-widest">ADDITIONAL DETAILS</span>
-                  {/* What's been filled in so far, so it shows even folded. */}
+                  {/* What's been filled in so far, so it shows even folded,
+                      starting with where it'll be filed unless that's AUTO. */}
                   <span className="mt-1 line-clamp-2 text-[10px] tracking-widest break-words text-black/40 dark:text-white/40">
-                    {[newItemName, materialHint, silhouetteHint, itemValue]
+                    {[
+                      addFormCategoryAuto ? "" : categoryDisplayName(addFormCategory),
+                      addFormCategoryAuto || addFormTypeAuto ? "" : addFormSubcategory,
+                      newItemName,
+                      materialHint,
+                      silhouetteHint,
+                      itemValue,
+                    ]
                       .map((value) => value.trim())
                       .filter(Boolean)
                       .join(" · ")
-                      .toUpperCase() || "NAME, MATERIAL, SILHOUETTE AND VALUE"}
+                      .toUpperCase() || "CATEGORY, NAME, MATERIAL AND MORE"}
                   </span>
                 </span>
                 <ChevronRightIcon
@@ -1787,6 +1770,54 @@ function HomePageContent() {
               >
                 <div className="overflow-hidden">
                   <div className="flex flex-col gap-4 border-t border-black/10 p-4 text-[10px] tracking-widest text-black/60 dark:border-white/10 dark:text-white/60">
+                    {/* Where the piece is filed. AUTO leaves it to the piece's
+                        analysis, which reads the photo once it's saved; a
+                        category picked here keeps TYPE on AUTO until a type
+                        is picked too. */}
+                    <div role="group" aria-labelledby="add-item-category" className="flex flex-col gap-1.5">
+                      <span id="add-item-category">CATEGORY</span>
+                      <div className="flex flex-wrap gap-1.5">
+                        <Chip active={newItemCategory === null} onClick={() => chooseAddCategory(null)}>
+                          AUTO
+                        </Chip>
+                        {categories.map((category) => (
+                          <Chip
+                            key={category}
+                            active={!addFormCategoryAuto && addFormCategory === category}
+                            onClick={() => chooseAddCategory(category)}
+                          >
+                            {categoryDisplayName(category)}
+                          </Chip>
+                        ))}
+                      </div>
+                    </div>
+
+                    {!addFormCategoryAuto && (
+                      <div role="group" aria-labelledby="add-item-type" className="flex flex-col gap-1.5">
+                        <span id="add-item-type">TYPE</span>
+                        <div className="flex flex-wrap gap-1.5">
+                          <Chip active={newItemSubcategory === null} onClick={() => setNewItemSubcategory(null)}>
+                            AUTO
+                          </Chip>
+                          {subcategoryOptions[addFormCategory].map((subcategory) => (
+                            <Chip
+                              key={subcategory}
+                              active={!addFormTypeAuto && addFormSubcategory === subcategory}
+                              onClick={() => setNewItemSubcategory(subcategory)}
+                            >
+                              {subcategory}
+                            </Chip>
+                          ))}
+                        </div>
+                      </div>
+                    )}
+
+                    {(addFormCategoryAuto || addFormTypeAuto) && (
+                      <p className="-mt-1 leading-relaxed text-black/40 dark:text-white/40">
+                        AUTO IS READ FROM THE PHOTO ONCE IT&apos;S SAVED
+                      </p>
+                    )}
+
                     <label className="flex flex-col gap-1.5">
                       NAME
                       <input
@@ -1805,7 +1836,7 @@ function HomePageContent() {
                         <input
                           value={materialHint}
                           onChange={(e) => setMaterialHint(e.target.value)}
-                          placeholder="Cotton, denim, leather"
+                          placeholder="Cotton, denim"
                           className={detailField}
                         />
                       </label>
@@ -1832,11 +1863,9 @@ function HomePageContent() {
 
                     <div className="flex flex-col gap-3 border-t border-black/10 pt-4 dark:border-white/10">
                       {/* The AI clean-up of the photos into product shots (see
-                          app/photoPipeline.ts), only where AI is on. When it
-                          can't run, the piece keeps its plain cut-out. */}
-                      {ai.on && (
-                        <SwitchRow label="ENHANCE PHOTOS" checked={enhancePhotos} onChange={setEnhancePhotos} />
-                      )}
+                          app/photoPipeline.ts). When it can't run, the piece
+                          keeps its plain cut-out. */}
+                      <SwitchRow label="ENHANCE PHOTOS" checked={enhancePhotos} onChange={setEnhancePhotos} />
                       {/* Whether the "+" tile shows in the grid next to the
                           pieces. The header's ADD ITEM button opens this
                           modal either way. */}

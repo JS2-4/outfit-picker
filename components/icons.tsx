@@ -22,22 +22,9 @@ function Svg({ className = "h-5 w-5", children }: IconProps & { children: React.
   )
 }
 
-export const ChevronDownIcon = (p: IconProps) => (
-  <Svg {...p}>
-    <path d="M6 9l6 6 6-6" />
-  </Svg>
-)
-
 export const ChevronRightIcon = (p: IconProps) => (
   <Svg {...p}>
     <path d="M9 6l6 6-6 6" />
-  </Svg>
-)
-
-export const TagIcon = (p: IconProps) => (
-  <Svg {...p}>
-    <path d="M3 12V4h8l9 9-8 8-9-9z" />
-    <circle cx="7.5" cy="8.5" r="1.25" />
   </Svg>
 )
 
@@ -51,12 +38,6 @@ export const CameraIcon = (p: IconProps) => (
 export const PencilIcon = (p: IconProps) => (
   <Svg {...p}>
     <path d="M15.5 5.5l3 3M4 20l1-4L16 5a2.1 2.1 0 0 1 3 3L8 19l-4 1z" />
-  </Svg>
-)
-
-export const CheckIcon = (p: IconProps) => (
-  <Svg {...p}>
-    <path d="M5 12.5l4.5 4.5L19 7.5" />
   </Svg>
 )
 
