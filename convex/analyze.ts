@@ -992,18 +992,19 @@ function resolveFragranceProfile(candidate: any): {
 }
 
 // ---- what the piece in a photo is ------------------------------------------
-// The Add Item form checks the category picked for a piece against its photo
-// (checkCategory below) and asks "DID YOU MEAN ...?" when they disagree. The
-// types are kept in step with subcategoryOptions in app/page.tsx, in the same
-// order; the notes are only there for the names that don't explain
-// themselves.
+// The Add Item form checks the category and type picked for a piece against
+// its photo (checkCategory below) and asks "DID YOU MEAN ...?" when they
+// disagree, so the type has to be read as carefully as the category: the
+// notes draw the lines between the types that get mixed up (a zip-up hoodie
+// and a jacket, a sandal and a slide). The types are kept in step with
+// subcategoryOptions in app/page.tsx, in the same order.
 const SORT_OPTIONS: Record<string, { label: string; types: [type: string, note?: string][] }> = {
   SHIRTS: {
     label: "tops",
     types: [
       ["T-SHIRTS", "short-sleeved tees"],
-      ["LONG SLEEVE", "long-sleeved tops that don't button down the front"],
-      ["BUTTON UP", "shirts that button down the front"],
+      ["LONG SLEEVE", "long-sleeved tops that don't button down the front, like long-sleeve tees, sweaters and crewneck sweatshirts"],
+      ["BUTTON UP", "shirts that button down the front, short or long sleeved"],
       ["OTHER", "any other top, like a polo or a tank top"],
     ],
   },
@@ -1013,15 +1014,21 @@ const SORT_OPTIONS: Record<string, { label: string; types: [type: string, note?:
   },
   SHOES: {
     label: "footwear",
-    types: [["SNEAKERS"], ["BOOTS"], ["SANDALS"], ["SLIDES"], ["OTHER", "like loafers, dress shoes or heels"]],
+    types: [
+      ["SNEAKERS"],
+      ["BOOTS"],
+      ["SANDALS", "open shoes held on by straps, including flip-flops"],
+      ["SLIDES", "backless slip-ons with one wide band over the foot"],
+      ["OTHER", "like loafers, dress shoes or heels"],
+    ],
   },
   OUTERWEAR: {
     label: "outer layers",
     types: [
-      ["HOODIES", "hooded sweatshirts, pullover or zip-up"],
-      ["JACKETS"],
+      ["HOODIES", "hooded sweatshirts in soft sweatshirt fabric like fleece or jersey, pullover or zip-up"],
+      ["JACKETS", "every other outer layer down to about the hip: denim, bomber, leather, work, track, rain and puffer jackets, and also any of these with a hood"],
       ["VESTS", "sleeveless outer layers"],
-      ["COATS", "longer, heavier layers like overcoats and parkas"],
+      ["COATS", "longer, heavier layers like overcoats, trench coats and parkas"],
     ],
   },
   ACCESSORIES: {
@@ -1056,7 +1063,7 @@ async function sortPiece(
   base64Image: string,
   contentType: string
 ): Promise<{ category: string; subcategory: string } | null> {
-  const prompt = `This photo shows one piece from someone's closet. Say which category it goes in, and which of that category's types it is, choosing only from this list:\n\n${sortingList()}\n\nRespond with ONLY valid JSON, no other text, in exactly this shape: {"category": "PANTS", "type": "LONG PANTS"}`
+  const prompt = `This photo shows one piece from someone's closet. Say which category it goes in, and which of that category's types it is, choosing only from this list:\n\n${sortingList()}\n\nJudge the type as carefully as the category, by what the piece is made like rather than by one detail: a hood doesn't make a jacket a hoodie, and a zip doesn't make a hoodie a jacket. Use OTHER only when none of the category's types fit.\n\nRespond with ONLY valid JSON, no other text, in exactly this shape: {"category": "PANTS", "type": "LONG PANTS"}`
   let correction = ""
   for (let attempt = 1; attempt <= 2; attempt++) {
     const response = await fetch("https://api.anthropic.com/v1/messages", {

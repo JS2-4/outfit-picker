@@ -462,7 +462,8 @@ export default function NewOutfitPage() {
 
         <div className="builder-sheet-in shrink-0 rounded-t-[20px] border-t border-black/10 bg-neutral-50 pb-5 pt-2.5 dark:border-white/10 dark:bg-neutral-900">
           <span aria-hidden className="mx-auto mb-3.5 block h-1 w-10 rounded-full bg-black/15 dark:bg-white/20" />
-          <div className="no-scrollbar flex gap-1.5 overflow-x-auto px-3">
+          {/* Scrolls sideways only, like the closet's category tabs. */}
+          <div className="no-scrollbar flex touch-pan-x gap-1.5 overflow-x-auto overflow-y-hidden overscroll-x-contain px-3">
             {rows.map(({ row }) => {
               const on = sheet.row.key === row.key
               return (

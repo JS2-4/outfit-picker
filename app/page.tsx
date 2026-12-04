@@ -786,10 +786,10 @@ function HomePageContent() {
   // ---- the category check ---------------------------------------------------
   // As soon as a front photo is picked, AI looks at a small copy of it
   // (checkCategory in convex/analyze.ts). When what it sees isn't the
-  // category in the pill, the form asks DID YOU MEAN ...? (the dialog after
-  // the modal below): yes switches the pill to it, no keeps your pick. The
-  // piece goes where you say either way, and one photo is only asked about
-  // once.
+  // category and type in the pill — a jacket set to go under HOODIES, say —
+  // the form asks DID YOU MEAN ...? (the dialog after the modal below): yes
+  // switches the pill to it, no keeps your pick. The piece goes where you say
+  // either way, and one photo is only asked about once.
   function startCategoryCheck(file: File) {
     setCategoryCheck({ file, guess: undefined, answered: false })
     const run = (async () => {
@@ -811,6 +811,13 @@ function HomePageContent() {
     )
   }
 
+  // Whether what AI saw isn't what the pill says: another category, or
+  // another type in the same one. AI answering OTHER means none of the types
+  // fit, which says nothing against the one picked, so that isn't asked about.
+  const disagreesWithPill = (guess: { category: Category; subcategory: string }) =>
+    guess.category !== newItemCategory ||
+    (guess.subcategory !== newItemSubcategory && guess.subcategory !== "OTHER")
+
   // AI's suggestion for the photo in the form, while it disagrees with the
   // pill and hasn't been answered.
   const categorySuggestion =
@@ -818,9 +825,17 @@ function HomePageContent() {
     categoryCheck.file === frontImageFile &&
     categoryCheck.guess &&
     !categoryCheck.answered &&
-    categoryCheck.guess.category !== newItemCategory
+    disagreesWithPill(categoryCheck.guess)
       ? categoryCheck.guess
       : null
+
+  // What the question offers and what no keeps: the categories when those
+  // differ, otherwise the types ("DID YOU MEAN JACKETS?").
+  const suggestionWords = categorySuggestion
+    ? categorySuggestion.category === newItemCategory
+      ? { offer: categorySuggestion.subcategory, keep: newItemSubcategory }
+      : { offer: categoryDisplayName(categorySuggestion.category), keep: categoryDisplayName(newItemCategory) }
+    : null
 
   function answerCategorySuggestion(accept: boolean) {
     if (!categorySuggestion) return
@@ -874,7 +889,7 @@ function HomePageContent() {
       ])
       setCheckingBeforeSave(false)
     }
-    if (guess && !categoryCheck?.answered && guess.category !== newItemCategory) {
+    if (guess && !categoryCheck?.answered && disagreesWithPill(guess)) {
       // The question shows (categorySuggestion), and answering it saves.
       setSaveAfterAnswer(true)
       return
@@ -1222,8 +1237,16 @@ function HomePageContent() {
         {/* The negative margin lets the scroll area run to the screen edges
             while the first and last tab still clear the page gutter, so a tab
             scrolled half out of view is cut off by the screen rather than
-            appearing to stop short of it. */}
-        <nav className="no-scrollbar -mx-5 flex shrink-0 gap-9 overflow-x-auto px-5 sm:mx-0 sm:gap-12 sm:overflow-x-visible sm:px-0">
+            appearing to stop short of it.
+
+            On a phone it scrolls sideways only. The active tab's underline
+            hangs 2px under the tabs, and a box that scrolls sideways scrolls
+            up and down too when anything pokes out of it, so the underline
+            has 2px of padding to sit in (taken back by the margin, so
+            nothing below moves) and the box doesn't scroll vertically at
+            all. A vertical swipe on it does nothing, and a sideways one that
+            runs off the end doesn't carry on into the page. */}
+        <nav className="no-scrollbar -mx-5 -mb-0.5 flex shrink-0 touch-pan-x gap-9 overflow-x-auto overflow-y-hidden overscroll-x-contain px-5 pb-0.5 sm:mx-0 sm:mb-0 sm:touch-auto sm:gap-12 sm:overflow-visible sm:px-0 sm:pb-0">
           {categoryTabs}
         </nav>
 
@@ -1259,7 +1282,7 @@ function HomePageContent() {
               directly beneath the header's own bottom padding, so the space
               above it was already being paid for twice. The bottom keeps its
               full padding because nothing below is contributing any. */}
-          <nav className="no-scrollbar flex items-center gap-6 overflow-x-auto px-5 pt-1 pb-3 sm:px-8">
+          <nav className="no-scrollbar flex touch-pan-x items-center gap-6 overflow-x-auto overflow-y-hidden overscroll-x-contain px-5 pt-1 pb-3 sm:px-8">
             {subcategoryOptions[activeCategory].map((subcategory) => (
               <button
                 key={subcategory}
@@ -1977,11 +2000,11 @@ function HomePageContent() {
       </div>
 
       {/* DID YOU MEAN ...?, over the Add Item modal, when AI sees a different
-          category in the front photo than the pill says (see
+          category or type in the front photo than the pill says (see
           startCategoryCheck). It has to be answered: yes moves the pill to
           what AI saw, no keeps it, and ESC is a no. Clicking around it does
           nothing, so the form can't be saved past it by accident. */}
-      {showAddForm && categorySuggestion && (
+      {showAddForm && categorySuggestion && suggestionWords && (
         <div className="animate-fade-in fixed inset-0 z-50 flex items-center justify-center bg-black/20 p-4">
           <div
             role="alertdialog"
@@ -1998,7 +2021,7 @@ function HomePageContent() {
           >
             <div className="flex flex-col gap-2">
               <h3 id="category-check-title" className="text-xs tracking-widest">
-                DID YOU MEAN {categoryDisplayName(categorySuggestion.category)}?
+                DID YOU MEAN {suggestionWords.offer}?
               </h3>
               <p
                 id="category-check-detail"
@@ -2006,7 +2029,7 @@ function HomePageContent() {
               >
                 THE PHOTO LOOKS LIKE {categoryDisplayName(categorySuggestion.category)} ·{" "}
                 {categorySuggestion.subcategory}, BUT IT&apos;S SET TO GO UNDER{" "}
-                {categoryDisplayName(newItemCategory)}.
+                {categoryDisplayName(newItemCategory)} · {newItemSubcategory}.
               </p>
             </div>
             <div className="flex gap-3">
@@ -2016,14 +2039,14 @@ function HomePageContent() {
                 onClick={() => answerCategorySuggestion(true)}
                 className="flex-1 rounded-lg bg-black py-2 text-xs tracking-widest text-white dark:bg-neutral-200 dark:text-black"
               >
-                YES, {categoryDisplayName(categorySuggestion.category)}
+                YES, {suggestionWords.offer}
               </button>
               <button
                 type="button"
                 onClick={() => answerCategorySuggestion(false)}
                 className="flex-1 rounded-lg border border-black/10 py-2 text-xs tracking-widest dark:border-white/10"
               >
-                NO, KEEP {categoryDisplayName(newItemCategory)}
+                NO, KEEP {suggestionWords.keep}
               </button>
             </div>
           </div>
