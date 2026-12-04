@@ -54,6 +54,7 @@ const SUBJECTS: Record<string, string> = {
   SUNGLASSES: "sunglasses",
   HATS: "hat",
   JEWELRY: "jewellery",
+  BAGS: "bag",
   FRAGRANCES: "fragrance bottle",
 }
 const CATEGORY_SUBJECTS: Record<string, string> = {

@@ -367,6 +367,17 @@ export const analyzeOutfit = action({
       )
     }
 
+    // Two outerwear pieces are worn one over the other, so say which is which.
+    const layered =
+      outfit.pieces.some((piece) => piece.slot === "OUTERWEAR 1") &&
+      outfit.pieces.some((piece) => piece.slot === "OUTERWEAR 2")
+    const pieceName = (piece: (typeof outfit.pieces)[number]) =>
+      layered && piece.slot === "OUTERWEAR 1"
+        ? "outerwear worn under the other outerwear piece"
+        : layered && piece.slot === "OUTERWEAR 2"
+          ? "outerwear worn over the other outerwear piece"
+          : piece.category.toLowerCase()
+
     const imageContent: any[] = []
     for (const piece of outfit.pieces) {
       if (!piece.frontImageUrl) continue
@@ -380,7 +391,7 @@ export const analyzeOutfit = action({
       })
       imageContent.push({
         type: "text",
-        text: `The image above is the ${piece.category.toLowerCase()}.`,
+        text: `The image above is the ${pieceName(piece)}.`,
       })
     }
 

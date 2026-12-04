@@ -526,7 +526,7 @@ const subcategoryOptions: Record<Category, string[]> = {
   PANTS: ["LONG PANTS", "SHORTS", "OTHER"],
   SHOES: ["SNEAKERS", "BOOTS", "SANDALS", "SLIDES", "OTHER"],
   OUTERWEAR: ["HOODIES", "JACKETS", "VESTS", "COATS"],
-  ACCESSORIES: ["BELTS", "SUNGLASSES", "HATS", "JEWELRY", "FRAGRANCES", "OTHER"],
+  ACCESSORIES: ["BELTS", "SUNGLASSES", "HATS", "JEWELRY", "BAGS", "FRAGRANCES", "OTHER"],
 }
 
 // Default color palette for the EDIT menu's COLOR(S) picker — easy to edit:
@@ -598,6 +598,7 @@ const subcategoryTemplateImages: Partial<Record<Category, Partial<Record<string,
     SUNGLASSES: "/subcategory-templates/accessories-sunglasses.png",
     HATS: "/subcategory-templates/accessories-hats.png",
     JEWELRY: "/subcategory-templates/accessories-jewelry.png",
+    BAGS: "/subcategory-templates/accessories-bags.png",
     FRAGRANCES: "/subcategory-templates/accessories-fragrances.png",
   },
 }

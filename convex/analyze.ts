@@ -1007,7 +1007,15 @@ const SORT_OPTIONS: Record<string, { label: string; types: [type: string, note?:
   },
   ACCESSORIES: {
     label: "accessories",
-    types: [["BELTS"], ["SUNGLASSES"], ["HATS"], ["JEWELRY"], ["FRAGRANCES", "perfume and cologne"], ["OTHER"]],
+    types: [
+      ["BELTS"],
+      ["SUNGLASSES"],
+      ["HATS"],
+      ["JEWELRY"],
+      ["BAGS", "backpacks, totes, sling and shoulder bags"],
+      ["FRAGRANCES", "perfume and cologne"],
+      ["OTHER"],
+    ],
   },
 }
 

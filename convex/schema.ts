@@ -182,7 +182,13 @@ export default defineSchema({
     shirtId: v.optional(v.id("items")),
     pantsId: v.optional(v.id("items")),
     shoesId: v.optional(v.id("items")),
+    // The outfit builder's two outerwear layers: OUTERWEAR 1, the one worn
+    // underneath (a hoodie), and OUTERWEAR 2 over it (any other outerwear).
+    // Outfits from before there were two only ever have jacketId.
+    hoodieId: v.optional(v.id("items")),
     jacketId: v.optional(v.id("items")),
+    // The builder's HAT, CHAIN and BAG, at most one of each. Outfits from
+    // before the builder had those rows can hold any accessories here.
     accessoryIds: v.array(v.id("items")),
     name: v.optional(v.string()),
     description: v.optional(v.string()),

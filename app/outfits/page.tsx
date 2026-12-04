@@ -338,7 +338,10 @@ export default function OutfitsPage() {
                       outfit.shirtImageUrl,
                       outfit.pantsImageUrl,
                       outfit.shoesImageUrl,
-                      outfit.jacketImageUrl,
+                      // One outerwear layer fits in the 2x2: the outer one,
+                      // or the hoodie when it's worn alone. A hoodie under
+                      // a jacket heads the strip beside it instead.
+                      outfit.jacketImageUrl ?? outfit.hoodieImageUrl,
                     ]
                       .filter(Boolean)
                       .slice(0, 4)
@@ -364,14 +367,19 @@ export default function OutfitsPage() {
                       Capped at 4 — beyond that each slice gets too short to
                       read, and the cap matches the 2x2's own. */}
                   <div className="flex flex-col gap-1">
-                    {(outfit.accessoryImageUrls ?? []).slice(0, 4).map((url, i) => (
-                      <div
-                        key={i}
-                        className="min-h-0 flex-1 overflow-hidden bg-white dark:bg-neutral-800"
-                      >
-                        <img src={url} alt="" className="h-full w-full object-contain" />
-                      </div>
-                    ))}
+                    {[
+                      ...(outfit.jacketImageUrl && outfit.hoodieImageUrl ? [outfit.hoodieImageUrl] : []),
+                      ...(outfit.accessoryImageUrls ?? []),
+                    ]
+                      .slice(0, 4)
+                      .map((url, i) => (
+                        <div
+                          key={i}
+                          className="min-h-0 flex-1 overflow-hidden bg-white dark:bg-neutral-800"
+                        >
+                          <img src={url} alt="" className="h-full w-full object-contain" />
+                        </div>
+                      ))}
                   </div>
 
                   {/* Delete affordance. pointer-events-none rather than
