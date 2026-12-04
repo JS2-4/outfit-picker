@@ -605,17 +605,17 @@ function titleCase(text: string): string {
 // ---- the window, for the wide layout --------------------------------------
 // From 1024px wide the page is laid out as the PIECE DETAILS mockup is: the
 // photo card on the left, the details beside it. It's drawn for a 1440x829
-// window, the mockup's shape, and scaled as a whole to fit the window it's
-// in (CSS zoom), like the outfit builder, so it keeps the mockup's spacing
-// on any screen. A wider window gets even margins either side, a taller one
-// even space above and below; the header above stays 72px. It's never drawn
-// below 0.8 so the type stays readable: a narrower window gets narrower
-// columns, and a very short one scrolls. The server has no window and
-// renders it as a 1440x900 one.
+// window, the mockup's shape. A smaller window gets it shrunk as a whole to
+// fit (CSS zoom), so it keeps the mockup's spacing; a bigger one gets it at
+// its own size, centred, since blown up to fill a big monitor it was far too
+// big. The header above stays 72px. It's never drawn below 0.8 so the type
+// stays readable: a narrower window gets narrower columns, and a very short
+// one scrolls. The server has no window and renders it as a 1440x900 one.
 const DESIGN_WIDTH = 1440
 const DESIGN_HEIGHT = 829
 const HEADER_HEIGHT = 72
 const MIN_SCALE = 0.8
+const MAX_SCALE = 1
 // The canvas's padding and the gap between its columns, as its classes have
 // them (lg:px-[55px] lg:pt-6 lg:pb-16, lg:gap-x-[60px]).
 const PAD_X = 55
@@ -813,7 +813,7 @@ function ItemDetailPageContent() {
   const height = useSyncExternalStore(subscribeToResize, windowHeight, () => 900)
   const scale = Math.max(
     MIN_SCALE,
-    Math.min(width / DESIGN_WIDTH, (height - HEADER_HEIGHT) / (DESIGN_HEIGHT - HEADER_HEIGHT))
+    Math.min(MAX_SCALE, width / DESIGN_WIDTH, (height - HEADER_HEIGHT) / (DESIGN_HEIGHT - HEADER_HEIGHT))
   )
   const canvasWidth = Math.min(DESIGN_WIDTH, width / scale)
   const canvasHeight = Math.max(DESIGN_HEIGHT - HEADER_HEIGHT, Math.floor((height - HEADER_HEIGHT) / scale))
@@ -1357,11 +1357,15 @@ function ItemDetailPageContent() {
 
       {/* A phone: the photo, then everything about the piece under it, in
           one scrolling page. A wide screen: the photo card on the left and
-          the details on the right, laid out as on a 1440x829 window and
-          zoomed to fit this one (see DESIGN_WIDTH). The lg: sizes inside are
-          that window's pixels. */}
+          the details on the right, laid out as on a 1440x829 window, and
+          shrunk to fit a smaller one (see DESIGN_WIDTH). The lg: sizes inside
+          are that window's pixels. */}
       <div className="no-scrollbar min-h-0 flex-1 overflow-y-auto lg:flex lg:justify-center">
-        <div className="mx-auto w-full max-w-[560px] lg:mx-0 lg:flex lg:h-[var(--canvas-height)] lg:w-[var(--canvas-width)] lg:max-w-none lg:shrink-0 lg:flex-col lg:justify-center lg:px-[55px] lg:pb-16 lg:pt-6 lg:[zoom:var(--scale)]">
+        <div className="mx-auto w-full max-w-[560px] lg:mx-0 lg:flex lg:h-[var(--canvas-height)] lg:w-[var(--canvas-width)] lg:max-w-none lg:shrink-0 lg:flex-col lg:px-[55px] lg:pb-16 lg:pt-6 lg:[zoom:var(--scale)]">
+          {/* A window taller than the layout puts a third of the spare
+              height above it and two thirds below, which reads as centred
+              under the header without floating away from it. */}
+          <div aria-hidden className="hidden lg:block lg:flex-1" />
           <div className="lg:grid lg:grid-cols-2 lg:gap-x-[60px]">
             {/* The photos: front, and back when there is one, one at a time.
                 The bars at the bottom switch between them, and so does a
@@ -1913,6 +1917,7 @@ function ItemDetailPageContent() {
               )}
             </div>
           </div>
+          <div aria-hidden className="hidden lg:block lg:flex-[2]" />
         </div>
       </div>
 
