@@ -55,10 +55,6 @@ export type PendingUpload = {
   // finishes, instead of popping in bare and quietly filling in a moment
   // later.
   itemId: string | null
-  // Added with CATEGORY on AUTO: `category` is only the tab it was added
-  // from until analysis files it (autoSort in convex/schema.ts), so the
-  // skeleton shows no garment's shape rather than that tab's.
-  sorting?: boolean
 }
 
 type PendingUploadsContextValue = {

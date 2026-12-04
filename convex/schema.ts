@@ -164,11 +164,10 @@ export default defineSchema({
     analyzedAt: v.optional(v.number()),
     createdAt: v.number(),
 
-    // Set when the piece was added with CATEGORY or TYPE left on AUTO, so its
-    // first analysis files it from the photo before reading it (sortPiece in
-    // convex/analyze.ts): "CATEGORY" picks both, "TYPE" picks the type within
-    // the category given. Until then, category and subcategory hold where it
-    // was added from. Cleared once it's sorted.
+    // Written for a short while by an Add Item form that left the category to
+    // analysis, and no longer read or written: the form now has you pick it,
+    // and checks it against the photo first. It stays so any piece still
+    // carrying it matches the schema.
     autoSort: v.optional(v.union(v.literal("CATEGORY"), v.literal("TYPE"))),
 
     // The browser this piece belongs to: its private key (convex/device.ts).

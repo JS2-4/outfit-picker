@@ -1,8 +1,9 @@
 "use node"
 
 import { action } from "./_generated/server"
-import { v } from "convex/values"
+import { ConvexError, v } from "convex/values"
 import { api, internal } from "./_generated/api"
+import { ownerOf } from "./device"
 
 const MODEL = "claude-haiku-4-5-20251001"
 
@@ -971,12 +972,12 @@ function resolveFragranceProfile(candidate: any): {
   }
 }
 
-// ---- sorting a piece added on AUTO ----------------------------------------
-// The Add Item form leaves CATEGORY and TYPE on AUTO unless they're picked,
-// and the piece's first analysis files it from the photo (autoSort in
-// convex/schema.ts). The types are kept in step with subcategoryOptions in
-// app/page.tsx, in the same order; the notes are only there for the names
-// that don't explain themselves.
+// ---- what the piece in a photo is ------------------------------------------
+// The Add Item form checks the category picked for a piece against its photo
+// (checkCategory below) and asks "DID YOU MEAN ...?" when they disagree. The
+// types are kept in step with subcategoryOptions in app/page.tsx, in the same
+// order; the notes are only there for the names that don't explain
+// themselves.
 const SORT_OPTIONS: Record<string, { label: string; types: [type: string, note?: string][] }> = {
   SHIRTS: {
     label: "tops",
@@ -1010,9 +1011,8 @@ const SORT_OPTIONS: Record<string, { label: string; types: [type: string, note?:
   },
 }
 
-function sortingList(onlyCategory: string | null): string {
+function sortingList(): string {
   return Object.entries(SORT_OPTIONS)
-    .filter(([category]) => onlyCategory === null || category === onlyCategory)
     .map(([category, { label, types }]) => {
       const typeList = types.map(([type, note]) => (note ? `${type} (${note})` : type)).join(", ")
       return `${category}, ${label}: ${typeList}`
@@ -1021,20 +1021,15 @@ function sortingList(onlyCategory: string | null): string {
 }
 
 /**
- * Which category and type the piece in the photo belongs under. Given a
- * category, only the type is picked, within it. Null when two tries don't
- * produce an answer from the list; the piece then stays where it was added.
+ * Which category and type the piece in the photo belongs under. Null when
+ * two tries don't produce an answer from the list.
  */
 async function sortPiece(
   apiKey: string,
   base64Image: string,
-  contentType: string,
-  category: string | null
+  contentType: string
 ): Promise<{ category: string; subcategory: string } | null> {
-  const prompt =
-    category === null
-      ? `This photo shows one piece from someone's closet. Say which category it goes in, and which of that category's types it is, choosing only from this list:\n\n${sortingList(null)}\n\nRespond with ONLY valid JSON, no other text, in exactly this shape: {"category": "PANTS", "type": "LONG PANTS"}`
-      : `This photo shows one piece from someone's closet, filed under ${category}. Say which of that category's types it is, choosing only from this list:\n\n${sortingList(category)}\n\nRespond with ONLY valid JSON, no other text, in exactly this shape: {"type": "______"}`
+  const prompt = `This photo shows one piece from someone's closet. Say which category it goes in, and which of that category's types it is, choosing only from this list:\n\n${sortingList()}\n\nRespond with ONLY valid JSON, no other text, in exactly this shape: {"category": "PANTS", "type": "LONG PANTS"}`
   let correction = ""
   for (let attempt = 1; attempt <= 2; attempt++) {
     const response = await fetch("https://api.anthropic.com/v1/messages", {
@@ -1070,7 +1065,7 @@ async function sortPiece(
     } catch {
       answer = null
     }
-    const pickedCategory = category ?? String(answer?.category ?? "").trim().toUpperCase()
+    const pickedCategory = String(answer?.category ?? "").trim().toUpperCase()
     const pickedType = String(answer?.type ?? "").trim().toUpperCase()
     if (SORT_OPTIONS[pickedCategory]?.types.some(([type]) => type === pickedType)) {
       return { category: pickedCategory, subcategory: pickedType }
@@ -1080,17 +1075,32 @@ async function sortPiece(
   return null
 }
 
+// What the piece in a photo is, for the Add Item form to check the category
+// picked for it against. The photo is a small copy (smallJpeg in
+// app/photoPipeline.ts), sent before anything is saved. Null when there's no
+// answer to give: no API key, or nothing from the list.
+export const checkCategory = action({
+  args: { device: v.string(), image: v.bytes(), contentType: v.string() },
+  returns: v.union(v.null(), v.object({ category: v.string(), subcategory: v.string() })),
+  handler: async (_ctx, args): Promise<{ category: string; subcategory: string } | null> => {
+    ownerOf(args.device)
+    const apiKey = process.env.ANTHROPIC_API_KEY
+    if (!apiKey) return null
+    // The small copy is tens of kilobytes; this is only a ceiling.
+    if (args.image.byteLength > 2_000_000) throw new ConvexError("That photo is too big to check")
+    const contentType = ["image/jpeg", "image/png", "image/webp"].includes(args.contentType)
+      ? args.contentType
+      : "image/jpeg"
+    return await sortPiece(apiKey, Buffer.from(args.image).toString("base64"), contentType)
+  },
+})
+
 export const analyzeItem = action({
   args: { device: v.string(), id: v.id("items") },
-  // Where the piece is filed once analysis is done, which is news when it was
-  // added on AUTO.
-  returns: v.object({ category: v.string(), subcategory: v.optional(v.string()) }),
-  // Typed by hand: inferring it would go through api.items.getItem, whose type
-  // includes this function's, and TypeScript gives up on the loop.
-  handler: async (ctx, args): Promise<{ category: string; subcategory?: string }> => {
+  handler: async (ctx, args) => {
     // getItem only finds the piece for its own device.
-    const found = await ctx.runQuery(api.items.getItem, { device: args.device, id: args.id })
-    if (!found || !found.frontImageUrl) {
+    const item = await ctx.runQuery(api.items.getItem, { device: args.device, id: args.id })
+    if (!item || !item.frontImageUrl) {
       throw new Error("This item has no front photo to analyze")
     }
 
@@ -1105,28 +1115,10 @@ export const analyzeItem = action({
     // convex/enhance.ts). The clean-up redraws the piece under studio light,
     // and its colours are the model's idea of the piece; the original's are
     // the photographed ones, and colour is most of what this reads.
-    const imageResponse = await fetch(found.frontOriginalImageUrl ?? found.frontImageUrl)
+    const imageResponse = await fetch(item.frontOriginalImageUrl ?? item.frontImageUrl)
     const contentType = imageResponse.headers.get("content-type") || "image/jpeg"
     const buffer = await imageResponse.arrayBuffer()
     const base64Image = Buffer.from(buffer).toString("base64")
-
-    // A piece added on AUTO is sorted first, so that everything below reads
-    // it as what it actually is: the questions asked depend on the category.
-    // When sorting can't settle on an answer, the piece stays where it was
-    // added, and stops waiting to be sorted.
-    let item = found
-    if (found.autoSort) {
-      const sorted = await sortPiece(
-        apiKey,
-        base64Image,
-        contentType,
-        found.autoSort === "TYPE" ? found.category : null
-      )
-      const category = sorted?.category ?? found.category
-      const subcategory = sorted?.subcategory ?? found.subcategory
-      await ctx.runMutation(internal.items.applySort, { id: found._id, category, subcategory })
-      item = { ...found, category, subcategory, autoSort: undefined }
-    }
 
     // Footwear gets one extra question (facing direction) so the grid and
     // item detail page can auto-flip the photo to always point right — see
@@ -1675,6 +1667,5 @@ For the fragrance fields, follow the fragrance instructions above. Write "fragra
           }
         : {}),
     })
-    return { category: item.category, subcategory: item.subcategory }
   },
 })

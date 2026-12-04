@@ -12,8 +12,9 @@ Built with Next.js, Convex and the Anthropic API.
 ## What it does
 
 - **Catalogue.** Upload a photo; the background is removed in the browser and
-  the garment is filed by category and type, which AI picks from the photo
-  unless you choose them.
+  the garment is filed by the category and type you pick. AI checks the photo
+  against them, and asks "did you mean ...?" when it looks like something
+  else.
 - **Analyse.** Claude tags colour, material, silhouette and brand, and suggests
   complementary colours for the rest of an outfit.
 - **Fragrances** get their own treatment: note pyramid, longevity, projection,
