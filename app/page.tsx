@@ -313,17 +313,20 @@ const fallbackIconPaths: Partial<Record<Category, string[]>> = {
 // visual estimates, not an exact conversion from the percentages above —
 // tell me if any of these still look too big/small and I'll adjust the
 // number.
+//
+// Third pass: every number went up by about 12% because the photos still read
+// as too small in their squares — OUTERWEAR, which had no entry and so
+// showed at 1, included. A photo's garment fills 80.6% of the picture
+// (cropToContent in app/photoProcessing.worker.ts pads 12% all round), so a
+// scale up to about 1.24 only crops away empty margin. The skeletons stay at
+// the old numbers (see skeletonImageScaleOverride below).
 const categoryImageScale: Partial<Record<Category, number>> = {
-  SHIRTS: 0.8,
-  // Raised 0.8 -> 0.9 (second pass): 0.8 sat at the very bottom of the
-  // 80-90% target above and read visibly small in the tile. 0.9 is the TOP
-  // of that documented range, so treat it as the ceiling — pushing past it
-  // starts crowding the tile edges rather than just filling them. The
-  // SHORTS override below was raised by the same ~12% in the same pass, so
-  // the two keep the relative proportion described there.
-  PANTS: 0.9,
-  SHOES: 0.75,
-  ACCESSORIES: 0.68,
+  SHIRTS: 0.9,
+  // Was 0.9, called the ceiling in the second pass; raised with the rest.
+  PANTS: 1,
+  SHOES: 0.84,
+  OUTERWEAR: 1.1,
+  ACCESSORIES: 0.76,
 }
 
 // Overrides categoryImageScale for specific (category, subcategory) pairs
@@ -342,7 +345,8 @@ const categoryImageScale: Partial<Record<Category, number>> = {
 // below the 75-85% target the guide above gives for shorts, so it was the
 // one value here sitting outside its own documented range.
 const categoryImageScaleBySubcategory: Partial<Record<Category, Partial<Record<string, number>>>> = {
-  PANTS: { SHORTS: 0.73 },
+  // 0.73 before the third pass; the same ratio to long pants.
+  PANTS: { SHORTS: 0.81 },
 }
 
 // Looks up the (category, subcategory) pair's scale, falling back to the
@@ -376,8 +380,17 @@ function getImageScale(category: string, subcategory?: string): number {
 // up in size the moment its photo finishes uploading. That's accepted here
 // rather than a bug to fix. Every category absent from these two maps still
 // shares one number with its skeleton and still can't pop.
+//
+// The third pass (see categoryImageScale) pinned every category's skeleton
+// at the number it had before, for the same reason: the photos have more
+// empty margin than the templates, so the bigger photos now land closer to
+// their skeletons' size, not further from it.
 const skeletonImageScaleOverride: Partial<Record<Category, number>> = {
+  SHIRTS: 0.8,
   PANTS: 0.8,
+  SHOES: 0.75,
+  OUTERWEAR: 1,
+  ACCESSORIES: 0.68,
 }
 
 const skeletonImageScaleOverrideBySubcategory: Partial<
@@ -1382,10 +1395,12 @@ function HomePageContent() {
           >
             <ViewTransition name={`item-image-${returnHint.id}`}>
               <div className="flex aspect-square w-full items-center justify-center overflow-hidden">
+                {/* At its category's scale, like the tile it stands in for. */}
                 <img
                   src={returnHint.img ?? undefined}
                   alt={returnHint.name ?? returnHint.code}
                   className="h-full w-full object-contain"
+                  style={{ transform: `scale(${getImageScale(returnHint.category)})` }}
                 />
               </div>
             </ViewTransition>
