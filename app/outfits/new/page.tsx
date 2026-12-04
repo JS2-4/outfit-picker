@@ -1,6 +1,6 @@
 "use client"
 
-import { useEffect, useRef, useState, useSyncExternalStore } from "react"
+import { useEffect, useRef, useState, useSyncExternalStore, type CSSProperties } from "react"
 import Link from "next/link"
 import { useRouter } from "next/navigation"
 import { ConvexError } from "convex/values"
@@ -16,9 +16,11 @@ import { OutfitSlider, type SliderEntry } from "@/components/OutfitSlider"
 // along with the same part of the model drawing beside it.
 //
 // On a wide screen the rows are stacked on the left (they scroll) and the
-// model stands on the right, as tall as the window allows. On a phone the
-// model is on top and one row at a time sits in a sheet below it, with tabs
-// to switch rows.
+// model stands on the right. On a phone the model is on top and one row at a
+// time sits in a sheet below it, with tabs to switch rows.
+//
+// Opened as /outfits/new?with=<piece>, it starts with that piece picked and
+// its row lit (BUILD OUTFIT WITH THIS PIECE on a piece's page).
 
 type Item = FunctionReturnType<typeof api.items.getAllItems>[number]
 type Slot = ModelPart
@@ -106,17 +108,6 @@ const ROWS: Row[] = [
   },
 ]
 
-const NOTHING: Record<Slot, Id<"items"> | null> = {
-  shirt: null,
-  hoodie: null,
-  jacket: null,
-  pants: null,
-  shoes: null,
-  hat: null,
-  chain: null,
-  bag: null,
-}
-
 // What an outfit can't be saved without, and how the reminder names each.
 const NEEDED: { slot: Slot; words: string }[] = [
   { slot: "shirt", words: "A SHIRT" },
@@ -124,15 +115,27 @@ const NEEDED: { slot: Slot; words: string }[] = [
   { slot: "shoes", words: "FOOTWEAR" },
 ]
 
-// The window's size, for sizing the rows' sliders to it. The server has no
-// window; it renders as a 1440x900 one, and the browser corrects that as it
-// takes over.
+// The window's size, for scaling the wide-screen layout to it. The server
+// has no window; it renders as a 1440x900 one, and the browser corrects that
+// as it takes over.
 function subscribeToResize(onChange: () => void): () => void {
   window.addEventListener("resize", onChange)
   return () => window.removeEventListener("resize", onChange)
 }
 const windowWidth = () => window.innerWidth
 const windowHeight = () => window.innerHeight
+// The page's query string, read the same way: the server renders without it.
+const noSubscription = () => () => {}
+const windowSearch = () => window.location.search
+
+// The wide-screen layout is drawn for a 1440x900 window (rows 780 wide,
+// sliders 120, the model 710 tall, and so on) and scaled as a whole to fit the
+// window it's in, so it keeps the same spacing on any screen. When the
+// window is a wider shape than that, the extra goes to even margins either
+// side. The header above it stays 77px.
+const DESIGN_WIDTH = 1440
+const DESIGN_HEIGHT = 900
+const HEADER_HEIGHT = 77
 
 function errorText(error: unknown, fallback: string): string {
   if (error instanceof ConvexError && typeof error.data === "string") return error.data.toUpperCase()
@@ -150,27 +153,35 @@ export default function NewOutfitPage() {
   const items = useDeviceQuery(api.items.getAllItems)
   const createOutfit = useDeviceMutation(api.outfits.createOutfit)
 
-  const [picks, setPicks] = useState(NOTHING)
+  // Picks made here. A row missing from it hasn't been touched, and starts
+  // on nothing, or on the piece this page was opened with.
+  const [picks, setPicks] = useState<Partial<Record<Slot, Id<"items"> | null>>>({})
   // The row being picked, lit on the model. null shows the whole outfit
-  // evenly (click the big piece of the lit row to get there).
-  const [lit, setLit] = useState<Slot | null>("shirt")
+  // (click the big piece of the lit row to get there); undefined until
+  // anything's clicked, for the row of the piece it was opened with, or SHIRT.
+  const [chosenLit, setLit] = useState<Slot | null | undefined>(undefined)
   const [isSaving, setIsSaving] = useState(false)
   const [note, setNote] = useState<string | null>(null)
   const noteTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
 
-  const width = useSyncExternalStore(subscribeToResize, windowWidth, () => 1440)
-  const height = useSyncExternalStore(subscribeToResize, windowHeight, () => 900)
-  // The big piece in each row on a wide screen: about an eighth of the
-  // window's height, from 112 to 168px, and never so big that the rows'
-  // column (just over half the width) holds fewer than two small pieces
-  // either side of it.
-  const rowsWidth = (Math.min(width, 1760) - 120) * 0.535
-  const rowSize = Math.round(Math.min(168, Math.max(112, Math.min(height * 0.13, rowsWidth / 4.6))))
+  const width = useSyncExternalStore(subscribeToResize, windowWidth, () => DESIGN_WIDTH)
+  const height = useSyncExternalStore(subscribeToResize, windowHeight, () => DESIGN_HEIGHT)
+  const scale = Math.min(width / DESIGN_WIDTH, (height - HEADER_HEIGHT) / (DESIGN_HEIGHT - HEADER_HEIGHT))
+  // A length from the 1440x900 layout, at this window's scale.
+  const px = (length: number) => Math.round(length * scale)
 
   const itemsById = new Map((items ?? []).map((item) => [item._id, item]))
+
+  // The piece this page was opened with, and the row it goes in.
+  const search = useSyncExternalStore(noSubscription, windowSearch, () => "")
+  const withId = new URLSearchParams(search).get("with")
+  const withItem = withId ? itemsById.get(withId as Id<"items">) : undefined
+  const withRow = withItem ? ROWS.find((row) => row.holds(withItem))?.key : undefined
+  const lit = chosenLit !== undefined ? chosenLit : (withRow ?? "shirt")
+
   // A pick whose piece has since been deleted counts as nothing.
   const picked = (slot: Slot): Item | null => {
-    const id = picks[slot]
+    const id = slot in picks ? picks[slot] : slot === withRow ? withItem?._id : null
     return id ? (itemsById.get(id) ?? null) : null
   }
 
@@ -229,7 +240,7 @@ export default function NewOutfitPage() {
   // The big piece of a row: lights the row up, or, if it's lit already,
   // shows the whole outfit.
   function toggleLit(key: Slot) {
-    setLit((current) => (current === key ? null : key))
+    setLit(lit === key ? null : key)
   }
 
   const litRow = rows.find((entry) => entry.row.key === lit) ?? null
@@ -297,84 +308,97 @@ export default function NewOutfitPage() {
   )
 
   return (
-    <main className="flex h-dvh flex-col overflow-hidden bg-white text-black dark:bg-neutral-950 dark:text-white">
+    <main
+      className="flex h-dvh flex-col overflow-hidden bg-white text-black dark:bg-neutral-950 dark:text-white"
+      style={{ "--layout-width": `${px(DESIGN_WIDTH)}px`, "--layout-gutter": `${px(32)}px` } as CSSProperties}
+    >
       {/* The title is centred against the screen, not the space left between
-          the × and SAVE, which are different widths. */}
-      <header className="relative flex shrink-0 items-center justify-between border-b border-black/10 px-2 py-2 lg:px-8 lg:py-4 dark:border-white/10">
-        <Link
-          href="/outfits"
-          aria-label="Close"
-          className="z-10 flex h-11 w-11 items-center justify-center text-3xl leading-none text-black/70 hover:text-black lg:-ml-3 dark:text-white/70 dark:hover:text-white"
-        >
-          ×
-        </Link>
-
-        <span className="pointer-events-none absolute inset-x-0 text-center text-xs tracking-[0.3em] text-black/60 lg:tracking-[0.2em] dark:text-white/60">
-          BUILD OUTFIT
-        </span>
-
-        {/* Not disabled when something's missing: it's dimmed, and pressing
-            it says what's missing and takes you there. */}
-        <button
-          type="button"
-          onClick={handleSave}
-          aria-disabled={!canSave || isSaving}
-          title={canSave ? undefined : "Pick a shirt, pants and footwear first"}
-          className={`z-10 flex h-11 items-center gap-2 px-3 text-[13px] font-bold tracking-[0.1em] transition-opacity duration-150 lg:h-auto lg:rounded-full lg:border lg:border-black/20 lg:px-5 lg:py-2 lg:text-xs lg:font-normal lg:tracking-[0.15em] lg:hover:border-black/40 dark:lg:border-white/20 dark:lg:hover:border-white/40 ${
-            canSave && !isSaving ? "" : "opacity-30"
-          }`}
-        >
-          <svg
-            xmlns="http://www.w3.org/2000/svg"
-            viewBox="0 0 24 24"
-            fill="none"
-            stroke="currentColor"
-            strokeWidth="1.5"
-            className="hidden h-4 w-4 lg:block"
-            aria-hidden
+          the × and SAVE, which are different widths. On a wide screen the ×
+          and SAVE line up with the edges of the layout below. */}
+      <header className="shrink-0 border-b border-black/10 dark:border-white/10">
+        <div className="relative mx-auto flex w-full items-center justify-between px-2 py-2 lg:max-w-[var(--layout-width)] lg:px-[var(--layout-gutter)] lg:py-4">
+          <Link
+            href="/outfits"
+            aria-label="Close"
+            className="z-10 flex h-11 w-11 items-center justify-center text-3xl leading-none text-black/70 hover:text-black lg:-ml-3 dark:text-white/70 dark:hover:text-white"
           >
-            <path strokeLinecap="round" strokeLinejoin="round" d="M5 12l5 5L20 7" />
-          </svg>
-          <span className="lg:hidden">{isSaving ? "SAVING" : "SAVE"}</span>
-          <span className="hidden lg:inline">{isSaving ? "SAVING" : "SAVE OUTFIT"}</span>
-        </button>
+            ×
+          </Link>
 
-        <p
-          role="status"
-          className={`pointer-events-none absolute left-1/2 top-full z-30 mt-3 -translate-x-1/2 whitespace-nowrap rounded-full bg-black px-4 py-2 text-[10px] tracking-widest text-white transition-opacity duration-200 dark:bg-white dark:text-black ${
-            note ? "opacity-100" : "opacity-0"
-          }`}
-        >
-          {note}
-        </p>
+          <span className="pointer-events-none absolute inset-x-0 text-center text-xs tracking-[0.3em] text-black/60 lg:tracking-[0.2em] dark:text-white/60">
+            BUILD OUTFIT
+          </span>
+
+          {/* Not disabled when something's missing: it's dimmed, and pressing
+              it says what's missing and takes you there. */}
+          <button
+            type="button"
+            onClick={handleSave}
+            aria-disabled={!canSave || isSaving}
+            title={canSave ? undefined : "Pick a shirt, pants and footwear first"}
+            className={`z-10 flex h-11 items-center gap-2 px-3 text-[13px] font-bold tracking-[0.1em] transition-opacity duration-150 lg:h-auto lg:rounded-full lg:border lg:border-black/20 lg:px-5 lg:py-2 lg:text-xs lg:font-normal lg:tracking-[0.15em] lg:hover:border-black/40 dark:lg:border-white/20 dark:lg:hover:border-white/40 ${
+              canSave && !isSaving ? "" : "opacity-30"
+            }`}
+          >
+            <svg
+              xmlns="http://www.w3.org/2000/svg"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="1.5"
+              className="hidden h-4 w-4 lg:block"
+              aria-hidden
+            >
+              <path strokeLinecap="round" strokeLinejoin="round" d="M5 12l5 5L20 7" />
+            </svg>
+            <span className="lg:hidden">{isSaving ? "SAVING" : "SAVE"}</span>
+            <span className="hidden lg:inline">{isSaving ? "SAVING" : "SAVE OUTFIT"}</span>
+          </button>
+
+          <p
+            role="status"
+            className={`pointer-events-none absolute left-1/2 top-full z-30 mt-3 -translate-x-1/2 whitespace-nowrap rounded-full bg-black px-4 py-2 text-[10px] tracking-widest text-white transition-opacity duration-200 dark:bg-white dark:text-black ${
+              note ? "opacity-100" : "opacity-0"
+            }`}
+          >
+            {note}
+          </p>
+        </div>
       </header>
 
-      {/* Wide screens: the rows, then the model, sharing the width about
-          evenly, so neither ends up stranded at one side of a big screen. */}
+      {/* Wide screens: the rows, then the model, laid out as on a 1440x900
+          window and scaled to fit this one (see DESIGN_WIDTH). */}
       <div className="hidden min-h-0 flex-1 lg:flex">
-        <div className="mx-auto flex min-h-0 w-full max-w-[1760px] flex-1 gap-10 px-10 py-6">
+        <div
+          className="mx-auto flex min-h-0 w-full flex-1"
+          style={{ maxWidth: px(DESIGN_WIDTH), padding: `${px(24)}px ${px(32)}px`, gap: px(32) }}
+        >
           {/* Scrolls without a scrollbar. The last rows fade out at the
               bottom edge, which is the sign there's more; the padding under
               them lets the last one scroll clear of the fade. */}
-          <div className="no-scrollbar flex min-h-0 min-w-0 flex-[1.15] flex-col gap-2.5 overflow-y-auto pb-12 [mask-image:linear-gradient(to_bottom,black_calc(100%_-_48px),transparent)]">
+          <div
+            className="no-scrollbar flex min-h-0 shrink-0 flex-col overflow-y-auto pb-12 [mask-image:linear-gradient(to_bottom,black_calc(100%_-_48px),transparent)]"
+            style={{ width: px(780), maxWidth: "62%", gap: px(10), paddingRight: px(6) }}
+          >
             {rows.map(({ row, entries, index, pick }) => {
               const on = lit === row.key
               return (
                 <div
                   key={row.key}
                   data-row={row.key}
-                  className={`shrink-0 rounded-[18px] border px-2 py-3 transition-colors duration-200 ${
+                  className={`shrink-0 border transition-colors duration-200 ${
                     on
                       ? "border-black/50 bg-black/[0.03] dark:border-white/55 dark:bg-white/[0.045]"
                       : "border-black/10 dark:border-white/10"
                   }`}
+                  style={{ padding: `${px(12)}px ${px(8)}px`, borderRadius: px(18) }}
                 >
                   <OutfitSlider
                     entries={entries}
                     index={index}
                     onPick={(next) => choose(row.key, pick, next)}
                     onPickedClick={() => toggleLit(row.key)}
-                    size={rowSize}
+                    size={px(120)}
                     label={rowLabel(row)}
                     lit={on}
                     arrows
@@ -385,13 +409,11 @@ export default function NewOutfitPage() {
             })}
           </div>
 
-          <aside className="flex min-w-0 flex-1 flex-col items-center justify-center gap-5 border-l border-black/10 pl-10 dark:border-white/10">
-            <OutfitModel
-              lit={lit}
-              worn={worn}
-              label={modelLabel}
-              className="h-[min(1000px,calc(100dvh-200px))] shrink-0"
-            />
+          <aside
+            className="flex min-w-0 flex-1 flex-col items-center justify-center border-l border-black/10 dark:border-white/10"
+            style={{ paddingLeft: px(32), gap: px(20) }}
+          >
+            <OutfitModel lit={lit} worn={worn} label={modelLabel} className="shrink-0" style={{ height: px(710) }} />
             {captionBlock}
           </aside>
         </div>

@@ -1,5 +1,7 @@
 "use client"
 
+import type { CSSProperties } from "react"
+
 // The line drawing on the outfit builder. It's one picture per part of an
 // outfit, stacked: your sketch, cut along each garment (public/outfit-model/).
 // The part being picked is lit, so you can see where on the body a piece
@@ -28,16 +30,18 @@ export function OutfitModel({
   worn,
   label,
   className,
+  style,
 }: {
-  // The part being picked, or null to show the whole outfit evenly.
+  // The part being picked, or null for the whole outfit.
   lit: ModelPart | null
   worn: (part: ModelPart) => boolean
   label: string
-  // Sets the height (or positions it); the width follows the drawing.
+  // Set the height (or position it); the width follows the drawing.
   className?: string
+  style?: CSSProperties
 }) {
   return (
-    <div role="img" aria-label={label} className={className} style={{ aspectRatio: "330 / 885" }}>
+    <div role="img" aria-label={label} className={className} style={{ ...style, aspectRatio: "330 / 885" }}>
       <div className="relative h-full w-full">
         {LAYERS.map((layer) => {
           // Two looks only, so the drawing reads evenly: lit, or one plain

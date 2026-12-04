@@ -96,19 +96,6 @@ function categoryDisplayName(category?: string | null): string {
   return category ?? ""
 }
 
-// Whether this (category, subcategory) pair is one the AI attempts a brand
-// guess for — kept in sync with the identical wantsBrand check in
-// convex/analyze.ts, which is what actually decides whether item.brand
-// gets set at all. Used below purely to decide whether the brand line
-// under the item name renders — an item outside this scope simply never
-// has brand set, but checking category/subcategory directly (rather than
-// just "is brand truthy") means the line can still show "Not identified"
-// for an in-scope item that hasn't been (re-)analyzed since this feature
-// shipped, instead of only ever appearing once a guess happens to exist.
-function wantsBrand(category?: string | null, subcategory?: string | null): boolean {
-  return category === "SHOES" || (category === "ACCESSORIES" && (subcategory === "HATS" || subcategory === "FRAGRANCES"))
-}
-
 // Fragrances get a different info panel entirely — NOTES / PERFORMANCE /
 // WHEN TO APPLY instead of SILHOUETTE / COLOR(S) / MATERIAL, none of which
 // describe a scent. Kept in sync with wantsFragranceProfile in
@@ -561,76 +548,6 @@ const categoryColorOptions: Partial<Record<Category, { name: string; hex: string
   ],
 }
 
-// Template photo per (category, subcategory) — one stand-in photo for each
-// specific type of piece (a hoodie photo, a boots photo, a sunglasses
-// photo, etc.), not just one generic photo per category. Used below to
-// pick PIECES TO PAIR's per-category representative photo, and also meant
-// to be read from app/page.tsx's Add Item form to preview the exact
-// CATEGORY/TYPE combo you've selected there. Plain <img> tags pointing at
-// static files under public/subcategory-templates/, not imports, so any
-// photo can be swapped just by replacing the file at the same path —
-// nothing in either component needs to change. Subcategories with no
-// entry here (T-SHIRTS, LONG PANTS, every OTHER, JACKETS) simply have no
-// preview yet — add one any time by dropping in a new file and adding a
-// line below. Duplicated in app/page.tsx since there's no shared utils
-// module yet.
-const subcategoryTemplateImages: Partial<Record<Category, Partial<Record<string, string>>>> = {
-  SHIRTS: {
-    "LONG SLEEVE": "/subcategory-templates/shirts-long-sleeve.png",
-    "BUTTON UP": "/subcategory-templates/shirts-button-up.png",
-  },
-  PANTS: {
-    SHORTS: "/subcategory-templates/pants-shorts.png",
-  },
-  SHOES: {
-    SNEAKERS: "/subcategory-templates/shoes-sneakers.png",
-    BOOTS: "/subcategory-templates/shoes-boots.png",
-    SANDALS: "/subcategory-templates/shoes-sandals.png",
-    SLIDES: "/subcategory-templates/shoes-slides.png",
-  },
-  OUTERWEAR: {
-    HOODIES: "/subcategory-templates/outerwear-hoodies.png",
-    VESTS: "/subcategory-templates/outerwear-vests.png",
-    COATS: "/subcategory-templates/outerwear-coats.png",
-  },
-  ACCESSORIES: {
-    BELTS: "/subcategory-templates/accessories-belts.png",
-    SUNGLASSES: "/subcategory-templates/accessories-sunglasses.png",
-    HATS: "/subcategory-templates/accessories-hats.png",
-    JEWELRY: "/subcategory-templates/accessories-jewelry.png",
-    BAGS: "/subcategory-templates/accessories-bags.png",
-    FRAGRANCES: "/subcategory-templates/accessories-fragrances.png",
-  },
-}
-
-// Looks up subcategoryTemplateImages above, returning null instead of
-// undefined when there's no photo yet for that (category, subcategory)
-// pair — lets callers use a plain `? :` instead of also checking undefined.
-function getSubcategoryTemplateImage(category: Category, subcategory: string): string | null {
-  return subcategoryTemplateImages[category]?.[subcategory] ?? null
-}
-
-// PIECES TO PAIR below shows one box per OTHER category (not per
-// subcategory — that'd be a lot of boxes), so each category needs exactly
-// one representative photo. This just picks the first subcategory (in
-// subcategoryOptions order above) that has a template photo yet. There's
-// no per-item logic here — every SHIRTS item sees the same PANTS photo,
-// etc. — change the subcategory name in any line below to swap which
-// photo represents that category's box.
-type PieceToPairCategory = {
-  category: Category
-  label: string
-  imageSrc: string | null
-}
-
-const pieceToPairCategories: PieceToPairCategory[] = [
-  { category: "SHIRTS", label: "SHIRTS", imageSrc: getSubcategoryTemplateImage("SHIRTS", "LONG SLEEVE") },
-  { category: "PANTS", label: "PANTS", imageSrc: getSubcategoryTemplateImage("PANTS", "SHORTS") },
-  { category: "SHOES", label: "FOOTWEAR", imageSrc: getSubcategoryTemplateImage("SHOES", "SNEAKERS") },
-  { category: "OUTERWEAR", label: "OUTERWEAR", imageSrc: getSubcategoryTemplateImage("OUTERWEAR", "HOODIES") },
-  { category: "ACCESSORIES", label: "ACCESSORIES", imageSrc: getSubcategoryTemplateImage("ACCESSORIES", "BELTS") },
-]
-
 // Mixes a hex color 35% of the way toward black (DARK) or white (LIGHT),
 // so the primary color's swatch dot actually looks like "dark gray" or
 // "light gray" instead of showing the same flat swatch no matter what
@@ -679,12 +596,15 @@ function ItemDetailPageContent() {
   const [isAnalyzing, setIsAnalyzing] = useState(false)
   const [showDeleteConfirm, setShowDeleteConfirm] = useState(false)
   const [isDeleting, setIsDeleting] = useState(false)
-  // PIECE ANALYTICS — a small info bubble (DATE ADDED, TIMES WORN, ITEM
-  // VALUE) anchored to a button that sits just below the header's divider.
-  // Positioned absolutely (the wrapper below is `relative`) so opening it
-  // pops the bubble out over the page instead of pushing the rest of the
-  // layout down — same technique as the SORT BY dropdown on the grid page.
+  // VIEW PIECE ANALYTICS — DATE ADDED, TIMES WORN and ITEM VALUE, opened
+  // under the link at the bottom of the details.
   const [showAnalytics, setShowAnalytics] = useState(false)
+  // Which photo the card shows (front, then back), and a swipe across it.
+  const [photoIndex, setPhotoIndex] = useState(0)
+  const photoSwipe = useRef<{ x: number; pointer: number } | null>(null)
+  // STYLE WITH → From your wardrobe shows four pieces until VIEW ALL.
+  const [showAllPairs, setShowAllPairs] = useState(false)
+  const allItems = useDeviceQuery(api.items.getAllItems)
 
   // EDIT menu state — mirrors the Add Item form's fields (CATEGORY, TYPE,
   // NAME, PHOTOS, MATERIAL/SILHOUETTE/ITEM VALUE), plus COLOR(S) and
@@ -762,6 +682,82 @@ function ItemDetailPageContent() {
         : []
     : []
 
+  // The card's photos: the front (or the closet tile's, while this loads),
+  // then the back if there is one.
+  const photos: { side: PhotoSide; url: string }[] = []
+  if (displayImageUrl) photos.push({ side: "front", url: displayImageUrl })
+  if (item?.backImageUrl) photos.push({ side: "back", url: item.backImageUrl })
+  const shownPhoto = Math.min(photoIndex, Math.max(0, photos.length - 1))
+
+  function handlePhotoPointerDown(e: React.PointerEvent<HTMLDivElement>) {
+    photoSwipe.current = { x: e.clientX, pointer: e.pointerId }
+  }
+
+  function handlePhotoPointerUp(e: React.PointerEvent<HTMLDivElement>) {
+    const start = photoSwipe.current
+    photoSwipe.current = null
+    if (!start || start.pointer !== e.pointerId || photos.length < 2) return
+    const dx = e.clientX - start.x
+    if (Math.abs(dx) < 40) return
+    setPhotoIndex(Math.max(0, Math.min(photos.length - 1, shownPhoto + (dx < 0 ? 1 : -1))))
+  }
+
+  // The chips under the name: the silhouette, a phrase at a time, then the
+  // material.
+  const chips = item
+    ? [...(item.silhouette ?? "").split(","), item.material ?? ""].map((part) => part.trim()).filter(Boolean)
+    : []
+
+  // "Dark black", "Light grey", "Navy": a colour's name in words, with the
+  // piece's tone in front of its main colour.
+  function colorWords(name: string, shade?: string | null): string {
+    const tone = shade === "DARK" ? "dark " : shade === "LIGHT" ? "light " : ""
+    const words = `${tone}${name.toLowerCase()}`
+    return words.charAt(0).toUpperCase() + words.slice(1)
+  }
+
+  // STYLE WITH → From your wardrobe: the closet's other kinds of piece in any
+  // of this one's complementary colours. The strongest pairings come first,
+  // and one of each kind before any second of a kind, so four tiles show
+  // four different things where the closet allows.
+  const tierRank: Record<string, number> = { EXCELLENT: 3, STRONG: 2, GOOD: 1 }
+  const pairingColors = new Map(
+    (item?.complementaryColors ?? []).map((color) => [color.name.toUpperCase(), tierRank[color.tier ?? ""] ?? 1])
+  )
+  const scoredPairs = (allItems ?? [])
+    .filter(
+      (other) =>
+        item &&
+        other._id !== item._id &&
+        other.category !== item.category &&
+        !isFragrance(other.category, other.subcategory)
+    )
+    .map((other) => {
+      const colors = other.colors?.length ? other.colors : other.primaryColor ? [other.primaryColor] : []
+      return { other, score: Math.max(0, ...colors.map((color) => pairingColors.get(color.name.toUpperCase()) ?? 0)) }
+    })
+    .filter((entry) => entry.score > 0)
+    .sort((a, b) => b.score - a.score)
+  const pairedKinds = new Set<string>()
+  const firstOfKind: typeof scoredPairs = []
+  const moreOfKind: typeof scoredPairs = []
+  for (const entry of scoredPairs) {
+    if (pairedKinds.has(entry.other.category)) moreOfKind.push(entry)
+    else {
+      pairedKinds.add(entry.other.category)
+      firstOfKind.push(entry)
+    }
+  }
+  const wardrobePairs = [...firstOfKind, ...moreOfKind].map((entry) => entry.other)
+  const shownPairs = showAllPairs ? wardrobePairs : wardrobePairs.slice(0, 4)
+
+  // BUILD OUTFIT WITH THIS PIECE is for the pieces the outfit builder has a
+  // row for.
+  const inBuilder = item
+    ? ["SHIRTS", "PANTS", "SHOES", "OUTERWEAR"].includes(item.category) ||
+      (item.category === "ACCESSORIES" && ["HATS", "JEWELRY", "BAGS"].includes(item.subcategory ?? ""))
+    : false
+
   // Options offered in the EDIT menu's COLOR(S) picker: the shared palette
   // plus whatever's category-specific for the category currently selected
   // in the form, plus (if it's not already in either list) any color this
@@ -803,12 +799,12 @@ function ItemDetailPageContent() {
   }, [showDeleteConfirm, showEditForm, showAnalytics, closeHref, router])
 
   // PIECE ANALYTICS deliberately has NO click-outside handler, unlike the
-  // SORT BY dropdown on the grid page. The bubble is a panel you read
-  // alongside the rest of the item — you'll click the photo, scroll the info
-  // column, open a WHEN TO APPLY row — and closing it on the first stray
-  // click made it impossible to keep the stats visible while doing any of
-  // that. It closes on its own button, on Escape, or when you leave the page,
-  // which unmounts this component and resets the state with it.
+  // SORT BY dropdown on the grid page. It's a panel you read alongside the
+  // rest of the item — you'll click the photo, scroll the details, open a
+  // WHEN TO APPLY row — and closing it on the first stray click made it
+  // impossible to keep the stats visible while doing any of that. It closes
+  // on its own link, on Escape, or when you leave the page, which unmounts
+  // this component and resets the state with it.
   //
   // SORT BY keeps its click-outside because it's a menu: you open it to make
   // one choice, and it should get out of the way the moment you're done.
@@ -1022,34 +1018,30 @@ function ItemDetailPageContent() {
   }
 
   return (
-    <main className="flex h-screen flex-col overflow-hidden bg-white text-black dark:bg-neutral-950 dark:text-white">
+    <main className="flex h-dvh flex-col overflow-hidden bg-white text-black dark:bg-neutral-950 dark:text-white">
       {/* Height is pinned explicitly rather than left to size itself from
           content, because this header's children (icon buttons) are shorter
           than the grid page's, so content-sizing makes the two pages' headers
           different heights — and they have to match, or the header visibly
           jumps during the shared-element transition between the pages.
 
-          The grid header (app/page.tsx) is now pinned to this SAME literal
-          rather than deriving its height from padding plus whatever its
-          tallest child happens to be. That's what the old h-[48px] here was
-          trying to track, via a chain of arithmetic off a guess that
-          MenuPanel was 24px tall. It isn't: its trigger is two 1px bars with
-          a 6px gap, so 8px, and the grid header's real tallest child is 21px.
-          The old grid header measured 45px against the 48 claimed here — a
-          silent 3px mismatch that the transition was quietly absorbing.
-
-          Both sides now name the same number, so the only way they can drift
-          apart is if someone edits one and not the other. */}
-      <header className="flex h-[72px] items-center justify-between px-8">
+          The grid header (app/page.tsx) is pinned to this SAME literal, so
+          the only way they can drift apart is if someone edits one and not
+          the other. */}
+      <header className="relative flex h-[72px] shrink-0 items-center justify-between px-8">
         <Link
           href={closeHref}
           aria-label="Close"
-          className="text-xl leading-none text-black/70 hover:text-black dark:text-white/70 dark:hover:text-white"
+          className="z-10 text-xl leading-none text-black/70 hover:text-black dark:text-white/70 dark:hover:text-white"
         >
           ×
         </Link>
 
-        <div className="flex items-center gap-6">
+        <span className="pointer-events-none absolute inset-x-0 text-center text-[11px] tracking-[0.3em] text-black/50 dark:text-white/50">
+          PIECE DETAILS
+        </span>
+
+        <div className="z-10 flex items-center gap-6">
           <button
             onClick={openEditForm}
             disabled={!item}
@@ -1096,381 +1088,307 @@ function ItemDetailPageContent() {
         </div>
       </header>
 
-      {/* PIECE ANALYTICS — sits just under the header's divider, right-
-          aligned to roughly the same spot the EDIT/DELETE icons sit above
-          it. Clicking it pops an info bubble out of the bottom of the
-          button (absolute position inside the relative wrapper) instead of
-          pushing the image/info panel below it down — same
-          floating-dropdown technique as SORT BY on the grid page, right-
-          aligned here (right-0) instead of left-aligned since this button
-          sits at the right edge of the page. */}
-      <div className="flex justify-end px-8 pt-3">
-        <div className="relative">
-          <button
-            type="button"
-            onClick={() => setShowAnalytics((prev) => !prev)}
-            disabled={!item}
-            aria-haspopup="true"
-            aria-expanded={showAnalytics}
-            className={`flex items-center gap-2 text-xs tracking-widest transition-colors duration-200 disabled:opacity-30 ${
-              showAnalytics
-                ? "text-black dark:text-white"
-                : "text-black/60 hover:text-black dark:text-white/60 dark:hover:text-white"
-            }`}
-          >
-            PIECE ANALYTICS
-            {/* Chevron points right when closed, rotates 90° to point
-                down when open — driven directly by showAnalytics since
-                this is a real React toggle (not a native <details>), so
-                no group-open trick needed here like COLOR PAIRS/PIECES TO
-                PAIR below use. */}
-            <svg
-              xmlns="http://www.w3.org/2000/svg"
-              viewBox="0 0 24 24"
-              fill="none"
-              stroke="currentColor"
-              strokeWidth="2"
-              strokeLinecap="round"
-              strokeLinejoin="round"
-              className={`h-2.5 w-2.5 shrink-0 transition-transform duration-200 ${
-                showAnalytics ? "rotate-90" : ""
-              }`}
+      {/* The photo on the left, everything about the piece on the right; on
+          a phone, one above the other. The page scrolls as a whole, and on
+          a wide screen the photo stays put while the details scroll past. */}
+      <div className="no-scrollbar min-h-0 flex-1 overflow-y-auto">
+        <div className="mx-auto grid w-full max-w-[1160px] items-start gap-8 px-5 pb-16 pt-2 md:grid-cols-2 md:gap-12 md:px-10 md:pt-6 lg:gap-16">
+          {/* The photos: front, and back when there is one, one at a time.
+              The bars at the bottom switch between them, and so does a swipe
+              across the card. */}
+          <div className="md:sticky md:top-6">
+            <div
+              onPointerDown={handlePhotoPointerDown}
+              onPointerUp={handlePhotoPointerUp}
+              onPointerCancel={() => {
+                photoSwipe.current = null
+              }}
+              className="relative aspect-square w-full touch-pan-y select-none overflow-hidden rounded-2xl border border-black/10 bg-neutral-50 dark:border-white/10 dark:bg-neutral-900"
             >
-              <path d="M9 6l6 6-6 6" />
-            </svg>
-          </button>
+              {photos.length > 1 && (
+                <span className="absolute left-5 top-4 z-10 text-[10px] tracking-[0.2em] text-black/45 dark:text-white/45">
+                  {String(shownPhoto + 1).padStart(2, "0")} / {String(photos.length).padStart(2, "0")}
+                </span>
+              )}
 
-          <div
-            className={`absolute right-0 top-full z-20 mt-2 w-64 origin-top-right border border-black/10 bg-white p-4 shadow-lg transition-all duration-150 ease-out dark:border-white/10 dark:bg-neutral-900 ${
-              showAnalytics ? "scale-100 opacity-100" : "pointer-events-none scale-95 opacity-0"
-            }`}
-          >
-            <div className="flex flex-col gap-2 text-xs tracking-widest">
-              <div className="flex justify-between border-b border-hairline py-2">
-                <span className="text-black/40 dark:text-white/40">DATE ADDED</span>
-                <span className="uppercase">{item ? formatDate(item.createdAt) : "···"}</span>
-              </div>
-              <div className="flex justify-between border-b border-hairline py-2">
-                <span className="text-black/40 dark:text-white/40">TIMES WORN</span>
-                <span className="uppercase">{item ? item.timesWorn ?? 0 : "···"}</span>
-              </div>
-              <div className="flex justify-between border-b border-hairline py-2">
-                <span className="text-black/40 dark:text-white/40">ITEM VALUE</span>
-                <span className="uppercase">{item ? item.itemValue ?? "Not set" : "···"}</span>
-              </div>
-            </div>
-          </div>
-        </div>
-      </div>
-
-      <div className="flex flex-1 flex-col overflow-hidden md:flex-row">
-        {/* Images — scrolls independently, scrollbar hidden */}
-        <div className="no-scrollbar overflow-y-auto md:w-1/2">
-          <div className="flex min-h-full flex-col items-center justify-center gap-6 p-12">
-            {displayImageUrl ? (
-              <ViewTransition name={`item-image-${id}`}>
-                <div className="flex aspect-square w-full max-w-2xl items-center justify-center overflow-hidden">
-                  {/* Footwear gets a horizontal flip (scaleX(-1)) when
-                      needsFlip was set by the AI analysis, so every shoe
-                      reads as pointing right — matches the same flip
-                      applied to this item's grid tile on the closet page. */}
-                  <img
-                    src={displayImageUrl}
-                    alt={item?.name ?? item?.code ?? "Item"}
-                    className="h-full w-full object-contain"
-                    style={item?.needsFlip ? { transform: "scaleX(-1)" } : undefined}
-                  />
-                </div>
-              </ViewTransition>
-            ) : (
-              <div className="flex aspect-square w-full max-w-2xl items-center justify-center overflow-hidden">
-                <span className="text-xs text-black/20 dark:text-white/20">
+              {photos.length === 0 ? (
+                <span className="absolute inset-0 flex items-center justify-center text-xs tracking-widest text-black/20 dark:text-white/20">
                   {item ? categoryDisplayName(item.category) : ""}
                 </span>
-              </div>
-            )}
+              ) : (
+                photos.map((photo, index) => {
+                  const image = (
+                    <div
+                      className={`absolute inset-0 flex items-center justify-center p-[9%] transition-opacity duration-300 ${
+                        index === shownPhoto ? "opacity-100" : "pointer-events-none opacity-0"
+                      }`}
+                    >
+                      {/* Footwear gets a horizontal flip when needsFlip was set
+                          by the AI analysis, so every shoe reads as pointing
+                          right — the same flip as its closet tile. */}
+                      <img
+                        src={photo.url}
+                        alt={`${item?.name ?? item?.code ?? "Item"}${photo.side === "back" ? " (back)" : ""}`}
+                        draggable={false}
+                        className="h-full w-full object-contain"
+                        style={photo.side === "front" && item?.needsFlip ? { transform: "scaleX(-1)" } : undefined}
+                      />
+                    </div>
+                  )
+                  // The front photo is the one the closet tile morphs into.
+                  return photo.side === "front" ? (
+                    <ViewTransition key={photo.side} name={`item-image-${id}`}>
+                      {image}
+                    </ViewTransition>
+                  ) : (
+                    <div key={photo.side}>{image}</div>
+                  )
+                })
+              )}
 
-            {item?.backImageUrl && (
-              <div className="flex aspect-square w-full max-w-2xl items-center justify-center overflow-hidden">
-                <img
-                  src={item.backImageUrl}
-                  alt={`${item.name ?? item.code} (back)`}
-                  className="h-full w-full object-contain"
-                />
-              </div>
-            )}
+              {photos.length > 1 && (
+                <div className="absolute inset-x-0 bottom-4 z-10 flex justify-center gap-1">
+                  {photos.map((photo, index) => (
+                    <button
+                      key={photo.side}
+                      type="button"
+                      onClick={() => setPhotoIndex(index)}
+                      aria-label={`Show the ${photo.side} photo`}
+                      aria-pressed={index === shownPhoto}
+                      className="flex h-6 items-center px-1"
+                    >
+                      <span
+                        className={`block h-[3px] w-8 rounded-full transition-colors duration-200 ${
+                          index === shownPhoto ? "bg-black dark:bg-white" : "bg-black/20 dark:bg-white/25"
+                        }`}
+                      />
+                    </button>
+                  ))}
+                </div>
+              )}
+            </div>
           </div>
-        </div>
 
-        {/* Info panel — stays put */}
-        {/* gap-8 rather than the gap-6 the rest of this panel used to run
-            at: the header block below now carries a third line (the brand),
-            and at gap-6 the stat list started reading as part of that block
-            instead of a separate group. One step up is enough to
-            re-establish the break without pushing the stats visibly down
-            the panel. */}
-        <div className="no-scrollbar flex flex-1 flex-col justify-start gap-8 overflow-y-auto px-8 pt-14 pb-14 md:pt-28">
-          <div>
-            <p className="text-xs tracking-widest text-black/40 dark:text-white/40">
+          <div className="flex min-w-0 flex-col md:pt-4">
+            <p className="text-[11px] uppercase tracking-[0.25em] text-black/45 dark:text-white/45">
               {item ? (
                 <>
                   {categoryDisplayName(item.category)}
-                  {item.subcategory ? ` · ${item.subcategory}` : ""}
+                  {item.subcategory ? ` / ${item.subcategory}` : ""}
                 </>
               ) : (
                 "···"
               )}
             </p>
-            <h1 className="mt-1 text-2xl tracking-wide">
+            <h1 className="mt-3 text-[28px] font-medium leading-[1.15] md:text-[32px]">
               {item ? item.name ?? item.code : "···"}
             </h1>
 
-            {/* Brand — moved here from what used to be a "PRODUCT" row down
-                in the stat list. It sits under the name rather than among
-                the stats because it identifies the piece itself, the same
-                way the category line above it does, instead of describing
-                an attribute of it the way SILHOUETTE/COLOR(S)/MATERIAL do.
-
-                Only rendered for the categories/subcategories the AI
-                actually attempts a brand guess for (see wantsBrand, kept in
-                sync with the identical check in convex/analyze.ts) — every
-                other item never has brand set at all, so this would just
-                permanently read "Not identified" for them.
-
-                "Not identified" (rather than "Not analyzed yet" like the
-                stat rows) covers both "hasn't been analyzed since this
-                shipped" and "was analyzed but the AI wasn't confident
-                enough" — brand is cleared, not left stale, whenever a
-                re-analysis can't confirm a guess (see convex/items.ts), so
-                both cases look identical here and that's the honest summary
-                either way. It's dimmed to /30 in that case so an actual
-                brand reads as content while the placeholder recedes,
-                instead of an absence drawing the eye. */}
-            {item && wantsBrand(item.category, item.subcategory) && (
-              <p
-                className={`mt-2 text-xs uppercase tracking-widest ${
-                  item.brand
-                    ? "text-black/60 dark:text-white/60"
-                    : "text-black/30 dark:text-white/30"
-                }`}
-              >
-                {item.brand ?? "Not identified"}
+            {/* The brand, when analysis found one or it was set by hand. */}
+            {item?.brand && (
+              <p className="mt-2.5 text-[11px] uppercase tracking-[0.2em] text-black/55 dark:text-white/55">
+                {item.brand}
               </p>
             )}
-          </div>
 
-          {/* Fragrance panel — swapped in for the SILHOUETTE/COLOR(S)/
-              MATERIAL rows below, which describe a garment and say nothing
-              useful about a scent ("CYLINDRICAL, STRUCTURED" / "GLASS" is
-              true of the bottle and irrelevant to the perfume). The item's
-              colors are still analyzed and still drive the grid tile and the
-              edit menu; they're just not what you want to read on this page
-              for a fragrance.
-
-              Section order is NOTES + PERFORMANCE (sharing one row) and then
-              WHEN TO APPLY: the compact factual blocks first, then the five
-              collapsible rows, so the part of the panel that changes height
-              sits at the bottom and expanding never pushes anything above it
-              around. */}
-          {item && isFragrance(item.category, item.subcategory) ? (
-            <FragrancePanel
-              notes={item.fragranceNotes}
-              projection={item.projection}
-              longevity={item.longevity}
-              whenToApply={item.whenToApply}
-              analyzed={item.analyzedAt !== undefined}
-            />
-          ) : (
-          <div className="flex flex-col gap-2 text-xs tracking-widest">
-            <div className="flex justify-between border-b border-hairline py-2">
-              <span className="text-black/40 dark:text-white/40">SILHOUETTE</span>
-              <span className="uppercase">
-                {item ? item.silhouette ?? "Not analyzed yet" : "···"}
-              </span>
-            </div>
-            <div className="flex items-center justify-between border-b border-hairline py-2">
-              <span className="text-black/40 dark:text-white/40">COLOR(S)</span>
-              <span className="flex flex-wrap items-center justify-end gap-x-3 gap-y-1 uppercase">
-                {item ? (
-                  displayColors.length > 0 ? (
-                    displayColors.map((color, index) => (
-                      <span key={index} className="flex items-center gap-1.5">
-                        <span
-                          className="h-3 w-3 rounded-full border border-black/10 dark:border-white/10"
-                          style={{
-                            backgroundColor:
-                              index === 0 ? shadeHex(color.hex, item.colorShade) : color.hex,
-                          }}
-                        />
-                        {index === 0 && item.colorShade ? `${item.colorShade} ${color.name}` : color.name}
-                      </span>
-                    ))
-                  ) : (
-                    "Not analyzed yet"
-                  )
-                ) : (
-                  "···"
+            {item && isFragrance(item.category, item.subcategory) ? (
+              // A fragrance's notes, performance and when to wear it, in
+              // place of the garment's chips and colours, none of which
+              // describe a scent.
+              <div className="mt-7">
+                <FragrancePanel
+                  notes={item.fragranceNotes}
+                  projection={item.projection}
+                  longevity={item.longevity}
+                  whenToApply={item.whenToApply}
+                  analyzed={item.analyzedAt !== undefined}
+                />
+                {!item.analyzedAt && (
+                  <button
+                    onClick={handleAnalyze}
+                    disabled={isAnalyzing}
+                    className="mt-6 rounded-md bg-black px-4 py-2.5 text-[10px] tracking-[0.2em] text-white disabled:opacity-50 dark:bg-white dark:text-black"
+                  >
+                    {isAnalyzing ? "ANALYZING..." : "ANALYZE WITH AI"}
+                  </button>
                 )}
-              </span>
-            </div>
-            <div className="flex justify-between border-b border-hairline py-2">
-              <span className="text-black/40 dark:text-white/40">MATERIAL</span>
-              <span className="uppercase">
-                {item ? item.material ?? "Not analyzed yet" : "···"}
-              </span>
-            </div>
-
-          </div>
-          )}
-
-          {/* Hidden for fragrances. These swatches answer "what colors go
-              with this piece", which for a bottle of perfume could only be
-              derived from the bottle's own colors — and a fragrance's real
-              answer to that question is the OUTFIT row in WHEN TO APPLY,
-              which reasons from the scent instead. PIECES TO PAIR below
-              still shows, since linking out to other categories is just as
-              useful for a fragrance. */}
-          {item && !isFragrance(item.category, item.subcategory) && (
-            <details open className="group/color-pairs text-xs tracking-widest">
-              <summary className="flex cursor-pointer list-none items-center gap-2 text-black/60 [&::-webkit-details-marker]:hidden dark:text-white/60">
-                <svg
-                  xmlns="http://www.w3.org/2000/svg"
-                  viewBox="0 0 24 24"
-                  fill="none"
-                  stroke="currentColor"
-                  strokeWidth="2"
-                  strokeLinecap="round"
-                  strokeLinejoin="round"
-                  className="h-2.5 w-2.5 shrink-0 transition-transform duration-200 group-open/color-pairs:rotate-90"
-                >
-                  <path d="M9 6l6 6-6 6" />
-                </svg>
-                COLOR PAIRS
-              </summary>
-              {item.complementaryColors && item.complementaryColors.length > 0 ? (
-                /* flex-wrap + gap-y: this row used to be exactly 6 swatches
-                   and now runs 5-8 (see MIN/MAX_COMPLEMENT_COUNT in
-                   convex/analyze.ts), which at 8 can overrun the info
-                   panel's width on a narrow window. Wrapping keeps the
-                   panel from scrolling sideways; at the usual counts it
-                   still renders as one row exactly as before. */
-                <div className="mt-3 flex flex-wrap gap-x-5 gap-y-4">
-                  {item.complementaryColors.map((color, index) => (
-                    <div
-                      key={index}
-                      className="group relative flex flex-col items-center gap-1"
-                    >
-                      <span
-                        className="block h-6 w-6 rounded-full border border-black/10 dark:border-white/10"
-                        style={{ backgroundColor: color.hex }}
-                      />
-                      {/* Tooltip carries the tier alongside the name — the
-                          swatches are already ordered strongest-first, but
-                          order alone doesn't say whether #5 is still a
-                          great option or merely an acceptable one. Falls
-                          back to just the name for items analyzed before
-                          tiers existed, rather than inventing a tier for
-                          them. */}
-                      <span className="pointer-events-none absolute -top-7 left-1/2 -translate-x-1/2 whitespace-nowrap rounded bg-black px-2 py-1 text-[10px] uppercase text-white opacity-0 transition-opacity group-hover:opacity-100 dark:bg-neutral-200 dark:text-black">
-                        {color.tier ? `${color.name} · ${color.tier}` : color.name}
-                      </span>
-                    </div>
-                  ))}
-                </div>
-              ) : (
-                <p className="mt-2 text-black/40 dark:text-white/40">Not analyzed yet.</p>
-              )}
-            </details>
-          )}
-
-          {/* PIECES TO PAIR — one box per OTHER category (the item's own
-              category is filtered out, so this is always exactly 4 boxes).
-              Boxes are a fixed h-24 w-24 (not stretched to fill the row via
-              grid-cols like the first version) — closer to the compact
-              size in the sketch, just a bit bigger so the photos are still
-              legible. `flex flex-wrap` instead of `grid` is what lets them
-              stay that fixed size instead of stretching to divide the row
-              evenly. Each box shows that category's representative
-              template photo (see pieceToPairCategories above, which pulls
-              from subcategoryTemplateImages) with its name revealed on
-              hover, same tooltip technique as the COLOR PAIRS swatches
-              above. A box only falls back to showing plain text if that
-              category has no template photo at all yet. */}
-          {item && (
-            <details className="group/pieces text-xs tracking-widest">
-              <summary className="flex cursor-pointer list-none items-center gap-2 text-black/60 [&::-webkit-details-marker]:hidden dark:text-white/60">
-                <svg
-                  xmlns="http://www.w3.org/2000/svg"
-                  viewBox="0 0 24 24"
-                  fill="none"
-                  stroke="currentColor"
-                  strokeWidth="2"
-                  strokeLinecap="round"
-                  strokeLinejoin="round"
-                  className="h-2.5 w-2.5 shrink-0 transition-transform duration-200 group-open/pieces:rotate-90"
-                >
-                  <path d="M9 6l6 6-6 6" />
-                </svg>
-                PIECES TO PAIR
-              </summary>
-              <div className="mt-3 flex flex-wrap gap-3">
-                {pieceToPairCategories
-                  .filter((piece) => piece.category !== item.category)
-                  .map((piece) => (
-                    <div
-                      key={piece.category}
-                      className="group relative flex h-24 w-24 shrink-0 items-center justify-center border border-black/10 bg-neutral-50 p-2 text-black/70 dark:border-white/10 dark:bg-neutral-800 dark:text-white/70"
-                    >
-                      {piece.imageSrc ? (
-                        <>
-                          <img
-                            src={piece.imageSrc}
-                            alt={piece.label}
-                            className="h-full w-full object-contain"
-                          />
-                          <span className="pointer-events-none absolute -top-7 left-1/2 -translate-x-1/2 whitespace-nowrap rounded bg-black px-2 py-1 text-[10px] uppercase text-white opacity-0 transition-opacity group-hover:opacity-100 dark:bg-neutral-200 dark:text-black">
-                            {piece.label}
-                          </span>
-                        </>
-                      ) : (
-                        <span className="text-center text-[9px] uppercase tracking-widest">
-                          {piece.label}
-                        </span>
-                      )}
-                    </div>
-                  ))}
               </div>
-            </details>
-          )}
+            ) : (
+              item && (
+                <>
+                  {/* Silhouette, a phrase at a time, then material: "wide,
+                      full length" and "denim" read WIDE · FULL LENGTH ·
+                      DENIM. Until it's analyzed, the button to do that. */}
+                  {chips.length > 0 ? (
+                    <div className="mt-5 flex flex-wrap gap-2">
+                      {chips.map((chip, index) => (
+                        <span
+                          key={index}
+                          className="rounded-md border border-black/15 bg-black/[0.03] px-3.5 py-2 text-[10px] uppercase tracking-[0.18em] text-black/75 dark:border-white/15 dark:bg-white/[0.05] dark:text-white/80"
+                        >
+                          {chip}
+                        </span>
+                      ))}
+                    </div>
+                  ) : (
+                    !item.analyzedAt && (
+                      <button
+                        onClick={handleAnalyze}
+                        disabled={isAnalyzing}
+                        className="mt-5 self-start rounded-md bg-black px-4 py-2.5 text-[10px] tracking-[0.2em] text-white disabled:opacity-50 dark:bg-white dark:text-black"
+                      >
+                        {isAnalyzing ? "ANALYZING..." : "ANALYZE WITH AI"}
+                      </button>
+                    )
+                  )}
 
-          {item && !item.analyzedAt && (
-            <button
-              onClick={handleAnalyze}
-              disabled={isAnalyzing}
-              className="self-start bg-black px-4 py-2 text-xs tracking-widest text-white disabled:opacity-50 dark:bg-white dark:text-black"
-            >
-              {isAnalyzing ? "ANALYZING..." : "ANALYZE WITH AI"}
-            </button>
-          )}
+                  {displayColors.length > 0 && (
+                    <div className="mt-4 flex flex-wrap items-center gap-x-4 gap-y-2 text-[13px] text-black/65 dark:text-white/65">
+                      {displayColors.map((color, index) => (
+                        <span key={index} className="flex items-center gap-2">
+                          <span
+                            aria-hidden
+                            className="h-3.5 w-3.5 rounded-full border border-black/15 dark:border-white/20"
+                            style={{
+                              backgroundColor: index === 0 ? shadeHex(color.hex, item.colorShade) : color.hex,
+                            }}
+                          />
+                          {colorWords(color.name, index === 0 ? item.colorShade : undefined)}
+                        </span>
+                      ))}
+                    </div>
+                  )}
 
-          {/* ============================================================
-              TEMPORARY — delete this block once all existing items have
-              been refreshed under the latest AI prompt. This just lets you
-              re-run analysis on an already-analyzed item (e.g. after a
-              silhouette/complements prompt change) without deleting and
-              re-uploading it. Nothing else in this file depends on it —
-              safe to remove the whole `{item && item.analyzedAt && (...)}`
-              block below whenever you're done backfilling.
-              ============================================================ */}
-          {item && item.analyzedAt && (
-            <button
-              onClick={handleAnalyze}
-              disabled={isAnalyzing}
-              className="self-start border border-black/20 px-4 py-2 text-xs tracking-widest text-black/60 hover:text-black disabled:opacity-50 dark:border-white/20 dark:text-white/60 dark:hover:text-white"
-            >
-              {isAnalyzing ? "RE-ANALYZING..." : "RE-ANALYZE (TEMP)"}
-            </button>
-          )}
+                  <hr className="mt-7 border-black/10 dark:border-white/10" />
+
+                  {/* What to wear it with: the colours that suit it, then the
+                      pieces in the closet in those colours, strongest
+                      pairing first and one of each kind before any seconds. */}
+                  <section aria-labelledby="style-with" className="mt-7">
+                    <h2 id="style-with" className="text-[12px] font-medium tracking-[0.25em]">
+                      STYLE WITH
+                    </h2>
+                    <p className="mt-4 text-[12px] text-black/50 dark:text-white/50">Complementary colors</p>
+                    {item.complementaryColors && item.complementaryColors.length > 0 ? (
+                      <div className="mt-3 flex flex-wrap gap-3">
+                        {item.complementaryColors.map((color, index) => (
+                          <span
+                            key={index}
+                            title={color.tier ? `${color.name} · ${color.tier}` : color.name}
+                            className="block h-7 w-7 rounded-full border border-black/15 dark:border-white/15"
+                            style={{ backgroundColor: color.hex }}
+                          />
+                        ))}
+                      </div>
+                    ) : (
+                      <p className="mt-2 text-[12px] text-black/35 dark:text-white/35">Not analyzed yet.</p>
+                    )}
+
+                    {item.complementaryColors && item.complementaryColors.length > 0 && allItems !== undefined && (
+                      <>
+                        <div className="mt-6 flex items-baseline justify-between">
+                          <p className="text-[12px] text-black/50 dark:text-white/50">From your wardrobe</p>
+                          {wardrobePairs.length > 4 && (
+                            <button
+                              type="button"
+                              onClick={() => setShowAllPairs((prev) => !prev)}
+                              aria-expanded={showAllPairs}
+                              className="text-[10px] tracking-[0.2em] text-black/50 transition-colors hover:text-black dark:text-white/50 dark:hover:text-white"
+                            >
+                              {showAllPairs ? "SHOW LESS" : "VIEW ALL ›"}
+                            </button>
+                          )}
+                        </div>
+                        {wardrobePairs.length > 0 ? (
+                          <div className="mt-3 grid grid-cols-4 gap-2.5">
+                            {shownPairs.map((piece) => (
+                              <Link
+                                key={piece._id}
+                                href={`/item/${piece._id}`}
+                                title={piece.name ?? piece.code}
+                                className="flex aspect-square items-center justify-center overflow-hidden rounded-lg border border-black/10 bg-neutral-50 p-2 transition-colors hover:border-black/30 dark:border-white/10 dark:bg-neutral-900 dark:hover:border-white/30"
+                              >
+                                {piece.frontImageUrl ? (
+                                  <img
+                                    src={piece.frontImageUrl}
+                                    alt={piece.name ?? piece.code}
+                                    className="h-full w-full object-contain"
+                                    style={piece.needsFlip ? { transform: "scaleX(-1)" } : undefined}
+                                  />
+                                ) : (
+                                  <span className="text-[10px] tracking-widest text-black/30 dark:text-white/30">
+                                    {piece.code}
+                                  </span>
+                                )}
+                              </Link>
+                            ))}
+                          </div>
+                        ) : (
+                          <p className="mt-2 text-[12px] text-black/35 dark:text-white/35">
+                            Nothing in your closet in these colors yet.
+                          </p>
+                        )}
+                      </>
+                    )}
+                  </section>
+                </>
+              )
+            )}
+
+            {item && inBuilder && (
+              <Link
+                href={`/outfits/new?with=${id}`}
+                className="mt-8 flex h-12 w-full items-center justify-center rounded-md bg-black text-[11px] tracking-[0.25em] text-white transition-opacity hover:opacity-90 dark:bg-[#e9e8e3] dark:text-black"
+              >
+                BUILD OUTFIT WITH THIS PIECE
+              </Link>
+            )}
+
+            {/* When it was added, how often it's been worn and what it's
+                worth, opened under the link rather than over the page. */}
+            <div className="mt-5 flex flex-col items-center">
+              <button
+                type="button"
+                onClick={() => setShowAnalytics((prev) => !prev)}
+                disabled={!item}
+                aria-expanded={showAnalytics}
+                aria-controls="piece-analytics"
+                className="text-[10px] tracking-[0.2em] text-black/50 transition-colors hover:text-black disabled:opacity-30 dark:text-white/50 dark:hover:text-white"
+              >
+                VIEW PIECE ANALYTICS ↗
+              </button>
+              {showAnalytics && item && (
+                <div
+                  id="piece-analytics"
+                  className="animate-fade-in mt-4 flex w-full flex-col gap-2 rounded-lg border border-black/10 px-4 py-2 text-xs tracking-widest dark:border-white/10"
+                >
+                  <div className="flex justify-between border-b border-hairline py-2">
+                    <span className="text-black/40 dark:text-white/40">DATE ADDED</span>
+                    <span className="uppercase">{formatDate(item.createdAt)}</span>
+                  </div>
+                  <div className="flex justify-between border-b border-hairline py-2">
+                    <span className="text-black/40 dark:text-white/40">TIMES WORN</span>
+                    <span className="uppercase">{item.timesWorn ?? 0}</span>
+                  </div>
+                  <div className="flex justify-between py-2">
+                    <span className="text-black/40 dark:text-white/40">ITEM VALUE</span>
+                    <span className="uppercase">{item.itemValue ?? "Not set"}</span>
+                  </div>
+                  {/* Runs analysis again on an analyzed piece, e.g. after the
+                      prompt changes. */}
+                  {item.analyzedAt && (
+                    <button
+                      onClick={handleAnalyze}
+                      disabled={isAnalyzing}
+                      className="mb-1 self-start text-[10px] text-black/50 transition-colors hover:text-black disabled:opacity-50 dark:text-white/50 dark:hover:text-white"
+                    >
+                      {isAnalyzing ? "RE-ANALYZING..." : "RE-ANALYZE"}
+                    </button>
+                  )}
+                </div>
+              )}
+            </div>
+          </div>
         </div>
       </div>
 
