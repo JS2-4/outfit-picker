@@ -476,8 +476,13 @@ export default function OutfitsPage() {
       </div>
 
       {outfitPendingDelete && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/20">
-          <div className="flex w-80 flex-col gap-4 bg-white p-8 shadow-lg dark:bg-neutral-900">
+        <div className="animate-fade-in fixed inset-0 z-50 flex items-center justify-center bg-black/20 p-4">
+          <div
+            role="alertdialog"
+            aria-modal="true"
+            aria-label="DELETE OUTFIT"
+            className="flex w-[360px] max-w-full flex-col gap-4 rounded-2xl border border-black/5 bg-white p-6 shadow-lg dark:border-white/10 dark:bg-neutral-900"
+          >
             <h2 className="text-xs tracking-widest">DELETE OUTFIT</h2>
             {/* Says explicitly that the pieces survive. Deleting something
                 assembled out of other things reasonably raises the question,
@@ -486,18 +491,18 @@ export default function OutfitsPage() {
               This will permanently delete {outfitPendingDelete.name ?? "this outfit"}. The pieces in
               it stay in your closet. This can&apos;t be undone.
             </p>
-            <div className="flex gap-2">
+            <div className="flex gap-3">
               <button
                 onClick={handleConfirmDelete}
                 disabled={isDeletingOutfit}
-                className="flex-1 bg-black py-2 text-xs tracking-widest text-white disabled:opacity-50 dark:bg-neutral-200 dark:text-black"
+                className="flex-1 rounded-lg bg-black py-2 text-xs tracking-widest text-white disabled:opacity-50 dark:bg-neutral-200 dark:text-black"
               >
                 {isDeletingOutfit ? "DELETING..." : "DELETE"}
               </button>
               <button
                 type="button"
                 onClick={() => setOutfitPendingDelete(null)}
-                className="flex-1 border border-black/10 py-2 text-xs tracking-widest dark:border-white/10"
+                className="flex-1 rounded-lg border border-black/10 py-2 text-xs tracking-widest dark:border-white/10"
               >
                 CANCEL
               </button>

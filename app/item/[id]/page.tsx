@@ -59,7 +59,7 @@ function PhotoVersionControls({
           <div
             role="group"
             aria-label="Photo version"
-            className="flex overflow-hidden rounded-md border border-black/10 dark:border-white/10"
+            className="flex overflow-hidden rounded-lg border border-black/10 dark:border-white/10"
           >
             {(["ORIGINAL", "ENHANCED"] as const).map((option) => (
               <button
@@ -96,6 +96,46 @@ function PhotoVersionControls({
         </p>
       )}
     </div>
+  )
+}
+
+// The edit menu's fields and pills, as the closet's Add Item modal has them
+// (detailField and its category pills in app/page.tsx).
+const editField =
+  "w-full min-w-0 rounded-lg border border-black/10 bg-white px-3 py-2 text-sm tracking-normal text-black dark:border-white/10 dark:bg-neutral-900 dark:text-white"
+const editPillOn = "border-black bg-black text-white dark:border-neutral-200 dark:bg-neutral-200 dark:text-black"
+const editPillOff =
+  "border-black/10 text-black/50 hover:text-black dark:border-white/10 dark:text-white/50 dark:hover:text-white"
+
+// An on/off row in the edit menu: Add Item's SwitchRow (app/page.tsx).
+function EditSwitch({
+  label,
+  checked,
+  onChange,
+}: {
+  label: string
+  checked: boolean
+  onChange: (next: boolean) => void
+}) {
+  return (
+    <label className="flex items-center justify-between gap-3">
+      {label}
+      <button
+        type="button"
+        role="switch"
+        aria-checked={checked}
+        onClick={() => onChange(!checked)}
+        className={`relative h-5 w-9 shrink-0 rounded-full transition-colors duration-200 ${
+          checked ? "bg-black dark:bg-white" : "bg-black/15 dark:bg-white/15"
+        }`}
+      >
+        <span
+          className={`absolute top-0.5 left-0.5 h-4 w-4 rounded-full bg-white shadow-sm transition-transform duration-200 dark:bg-neutral-900 ${
+            checked ? "translate-x-4" : "translate-x-0"
+          }`}
+        />
+      </button>
+    </label>
   )
 }
 
@@ -1400,11 +1440,14 @@ function ItemDetailPageContent() {
                       {/* Footwear gets a horizontal flip when needsFlip was set
                           by the AI analysis, so every shoe reads as pointing
                           right — the same flip as its closet tile. */}
+                      {/* 10% over the space it's given: only its own
+                          transparent margin (12% all round, from
+                          cropToContent) goes past it. */}
                       <img
                         src={photo.url}
                         alt={`${item?.name ?? item?.code ?? "Item"}${photo.side === "back" ? " (back)" : ""}`}
                         draggable={false}
-                        className="h-full w-full object-contain"
+                        className="h-full w-full scale-110 object-contain"
                         style={photo.side === "front" && item?.needsFlip ? { transform: "scaleX(-1)" } : undefined}
                       />
                     </div>
@@ -1922,74 +1965,77 @@ function ItemDetailPageContent() {
       </div>
 
       {/* Edit item overlay — a centered popup/modal (dimmed backdrop,
-          click-outside-to-close, fade+scale entrance), same convention as
-          the Add Item modal elsewhere in the app. Sized wider than a basic
-          form card (max-w-4xl) with a two-column layout inside (fields on
-          the left, photos on the right) so there's room to breathe instead
-          of everything cramped into one narrow stack. Clicking the dimmed
-          backdrop closes it; clicking inside the card does not (the
-          stopPropagation on the form). Still always mounted (rather than
-          conditionally rendered) so it can fade/scale in and out instead of
-          just popping. */}
+          click-outside-to-close, fade+scale entrance), and the same look as
+          the closet's Add Item modal: a rounded card, small tracked labels
+          over rounded fields, pills for the colours, a rounded ADDITIONAL
+          DETAILS row, and SAVE and CANCEL as a pair along the bottom. Wider
+          than Add Item, with the fields on the left and the photos on the
+          right, since there's more of it. Clicking the dimmed backdrop
+          closes it; clicking inside the card does not (the stopPropagation
+          on the form). Still always mounted (rather than conditionally
+          rendered) so it can fade/scale in and out instead of just popping. */}
       <div
         aria-hidden={!showEditForm}
         onClick={() => setShowEditForm(false)}
-        className={`fixed inset-0 z-40 flex items-center justify-center bg-black/20 p-6 transition-opacity duration-200 ${
+        className={`fixed inset-0 z-40 flex items-center justify-center bg-black/30 p-4 transition-opacity duration-200 ${
           showEditForm ? "opacity-100" : "pointer-events-none opacity-0"
         }`}
       >
         <form
           onSubmit={handleSaveEdit}
           onClick={(e) => e.stopPropagation()}
-          className={`flex max-h-[90vh] w-full max-w-4xl flex-col gap-10 overflow-y-auto bg-white p-10 text-black shadow-lg transition-all duration-200 ease-out dark:bg-neutral-900 dark:text-white ${
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="edit-item-title"
+          className={`flex max-h-full w-[860px] max-w-full flex-col gap-6 overflow-y-auto rounded-2xl bg-white p-5 text-black shadow-lg transition-all duration-200 ease-out sm:p-8 dark:bg-neutral-900 dark:text-white ${
             showEditForm ? "scale-100 opacity-100" : "scale-95 opacity-0"
           }`}
         >
-          <h2 className="text-xs tracking-widest">EDIT ITEM</h2>
+          <h2 id="edit-item-title" className="text-xs tracking-widest">
+            EDIT ITEM
+          </h2>
 
-          <div className="grid grid-cols-1 gap-12 md:grid-cols-2">
-            <div className="flex flex-col gap-5">
-              <label className="flex flex-col gap-1 text-xs tracking-widest text-black/60 dark:text-white/60">
-                CATEGORY
-                <select
-                  value={editCategory}
-                  onChange={(e) => {
-                    const nextCategory = e.target.value as Category
-                    setEditCategory(nextCategory)
-                    setEditSubcategory(subcategoryOptions[nextCategory][0])
-                  }}
-                  className="border border-black/10 bg-white px-2 py-2 text-sm dark:border-white/10 dark:bg-neutral-900 dark:text-white"
-                >
-                  {categories.map((category) => (
-                    <option key={category} value={category}>
-                      {categoryDisplayName(category)}
-                    </option>
-                  ))}
-                </select>
-              </label>
+          <div className="grid grid-cols-1 gap-6 text-[10px] tracking-widest text-black/60 md:grid-cols-2 md:gap-8 dark:text-white/60">
+            <div className="flex flex-col gap-4">
+              <div className="grid grid-cols-2 gap-3">
+                <label className="flex min-w-0 flex-col gap-1.5">
+                  CATEGORY
+                  <select
+                    value={editCategory}
+                    onChange={(e) => {
+                      const nextCategory = e.target.value as Category
+                      setEditCategory(nextCategory)
+                      setEditSubcategory(subcategoryOptions[nextCategory][0])
+                    }}
+                    className={editField}
+                  >
+                    {categories.map((category) => (
+                      <option key={category} value={category}>
+                        {categoryDisplayName(category)}
+                      </option>
+                    ))}
+                  </select>
+                </label>
 
-              <label className="flex flex-col gap-1 text-xs tracking-widest text-black/60 dark:text-white/60">
-                TYPE
-                <select
-                  value={editSubcategory}
-                  onChange={(e) => setEditSubcategory(e.target.value)}
-                  className="border border-black/10 bg-white px-2 py-2 text-sm dark:border-white/10 dark:bg-neutral-900 dark:text-white"
-                >
-                  {subcategoryOptions[editCategory].map((subcategory) => (
-                    <option key={subcategory} value={subcategory}>
-                      {subcategory}
-                    </option>
-                  ))}
-                </select>
-              </label>
+                <label className="flex min-w-0 flex-col gap-1.5">
+                  TYPE
+                  <select value={editSubcategory} onChange={(e) => setEditSubcategory(e.target.value)} className={editField}>
+                    {subcategoryOptions[editCategory].map((subcategory) => (
+                      <option key={subcategory} value={subcategory}>
+                        {subcategory}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+              </div>
 
-              <label className="flex flex-col gap-1 text-xs tracking-widest text-black/60 dark:text-white/60">
-                NAME (OPTIONAL)
+              <label className="flex flex-col gap-1.5">
+                NAME
                 <input
                   value={editName}
                   onChange={(e) => setEditName(e.target.value)}
                   placeholder="Grey Adidas Shirt"
-                  className="border border-black/10 bg-white px-2 py-2 text-sm dark:border-white/10 dark:bg-neutral-900 dark:text-white"
+                  className={editField}
                 />
               </label>
 
@@ -1997,23 +2043,23 @@ function ItemDetailPageContent() {
                   the brand in for footwear, hats and fragrances, and redoes
                   it when they're analyzed again; on anything else, what's
                   typed here stays. */}
-              <div className="grid grid-cols-2 gap-4">
-                <label className="flex flex-col gap-1 text-xs tracking-widest text-black/60 dark:text-white/60">
-                  BRAND (OPTIONAL)
+              <div className="grid grid-cols-2 gap-3">
+                <label className="flex min-w-0 flex-col gap-1.5">
+                  BRAND
                   <input
                     value={editBrand}
                     onChange={(e) => setEditBrand(e.target.value)}
                     placeholder="Nike"
-                    className="border border-black/10 bg-white px-2 py-2 text-sm dark:border-white/10 dark:bg-neutral-900 dark:text-white"
+                    className={editField}
                   />
                 </label>
-                <label className="flex flex-col gap-1 text-xs tracking-widest text-black/60 dark:text-white/60">
-                  SIZE (OPTIONAL)
+                <label className="flex min-w-0 flex-col gap-1.5">
+                  SIZE
                   <input
                     value={editSize}
                     onChange={(e) => setEditSize(e.target.value)}
                     placeholder="M"
-                    className="border border-black/10 bg-white px-2 py-2 text-sm dark:border-white/10 dark:bg-neutral-900 dark:text-white"
+                    className={editField}
                   />
                 </label>
               </div>
@@ -2027,92 +2073,70 @@ function ItemDetailPageContent() {
                   `colors`/`colorShade` unconditionally, so sending undefined
                   here would clear them — and the grid tile still uses an
                   item's colors to render its silhouette. Hiding the control
-                  is not the same as dropping the data. */}
+                  is not the same as dropping the data.
+
+                  A group rather than a label: a label holding buttons would
+                  press the first of them (-) when its own text is clicked. */}
               {!isFragrance(editCategory, editSubcategory) && (
                 <>
-                <label className="flex flex-col gap-1 text-xs tracking-widest text-black/60 dark:text-white/60">
-                  COLOR(S)
-                  <div className="flex flex-wrap gap-2">
-                    <button
-                      type="button"
-                      onClick={() => setEditColors([])}
-                      className={`border px-2 py-1 text-xs tracking-widest transition-colors duration-200 ${
-                        editColors.length === 0
-                          ? "border-black bg-black text-white dark:border-white dark:bg-white dark:text-black"
-                          : "border-black/10 text-black/60 hover:text-black dark:border-white/10 dark:text-white/60 dark:hover:text-white"
-                      }`}
-                    >
-                      -
-                    </button>
-                    {editColorOptions.map((color) => {
-                      const selectedIndex = editColors.findIndex((c) => c.name === color.name)
-                      const isSelected = selectedIndex !== -1
-                      return (
-                        <button
-                          key={color.name}
-                          type="button"
-                          onClick={() => toggleEditColor(color)}
-                          className={`flex items-center gap-1.5 border px-2 py-1 text-xs tracking-widest transition-colors duration-200 ${
-                            isSelected
-                              ? "border-black bg-black text-white dark:border-white dark:bg-white dark:text-black"
-                              : "border-black/10 text-black/60 hover:text-black dark:border-white/10 dark:text-white/60 dark:hover:text-white"
-                          }`}
-                        >
-                          <span
-                            className="h-2.5 w-2.5 rounded-full border border-black/10 dark:border-white/10"
-                            style={{ backgroundColor: color.hex }}
-                          />
-                          {color.name}
-                          {isSelected && <span className="text-[10px] opacity-70">{selectedIndex + 1}</span>}
-                        </button>
-                      )
-                    })}
+                  <div role="group" aria-labelledby="edit-colors" className="flex flex-col gap-1.5">
+                    <span id="edit-colors">COLOR(S)</span>
+                    <div className="flex flex-wrap gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() => setEditColors([])}
+                        aria-pressed={editColors.length === 0}
+                        aria-label="No colors"
+                        className={`rounded-full border px-2.5 py-1 transition-colors duration-150 ${
+                          editColors.length === 0 ? editPillOn : editPillOff
+                        }`}
+                      >
+                        -
+                      </button>
+                      {editColorOptions.map((color) => {
+                        const selectedIndex = editColors.findIndex((c) => c.name === color.name)
+                        const isSelected = selectedIndex !== -1
+                        return (
+                          <button
+                            key={color.name}
+                            type="button"
+                            onClick={() => toggleEditColor(color)}
+                            aria-pressed={isSelected}
+                            className={`flex items-center gap-1.5 rounded-full border px-2.5 py-1 transition-colors duration-150 ${
+                              isSelected ? editPillOn : editPillOff
+                            }`}
+                          >
+                            <span
+                              className="h-2.5 w-2.5 rounded-full border border-black/10 dark:border-white/10"
+                              style={{ backgroundColor: color.hex }}
+                            />
+                            {color.name}
+                            {isSelected && <span className="opacity-70">{selectedIndex + 1}</span>}
+                          </button>
+                        )
+                      })}
+                    </div>
                   </div>
-                </label>
 
-                <label className="flex flex-col gap-1 text-xs tracking-widest text-black/60 dark:text-white/60">
-                  TONE (PRIMARY)
-                  <select
-                    value={editColorShade}
-                    onChange={(e) => setEditColorShade(e.target.value)}
-                    className="border border-black/10 bg-white px-2 py-2 text-sm dark:border-white/10 dark:bg-neutral-900 dark:text-white"
-                  >
-                    <option value="">-</option>
-                    <option value="LIGHT">LIGHT</option>
-                    <option value="DARK">DARK</option>
-                  </select>
-                </label>
+                  <label className="flex flex-col gap-1.5">
+                    TONE (PRIMARY)
+                    <select value={editColorShade} onChange={(e) => setEditColorShade(e.target.value)} className={editField}>
+                      <option value="">-</option>
+                      <option value="LIGHT">LIGHT</option>
+                      <option value="DARK">DARK</option>
+                    </select>
+                  </label>
                 </>
               )}
 
               {/* Manual flip override — only makes sense for footwear, so
                   it's gated on editCategory here rather than always shown.
-                  Toggling it immediately mirrors the FRONT preview below
-                  (see the style prop on both branches of that image) so you
-                  can see the result before saving, same as how the flip
-                  actually renders on the grid tile and this page's own
-                  display image once saved. Same pill-switch styling as the
-                  "SHOW ADD TILE IN GRID" switch in the Add Item modal
-                  (app/page.tsx), for visual consistency. */}
+                  Toggling it immediately mirrors the FRONT preview (see the
+                  style prop on that image) so you can see the result before
+                  saving, same as how the flip actually renders on the grid
+                  tile and this page's own display image once saved. */}
               {editCategory === "SHOES" && (
-                <label className="flex items-center justify-between text-xs tracking-widest text-black/60 dark:text-white/60">
-                  FLIP IMAGE (FACE RIGHT)
-                  <button
-                    type="button"
-                    role="switch"
-                    aria-checked={editNeedsFlip}
-                    onClick={() => setEditNeedsFlip((prev) => !prev)}
-                    className={`relative h-5 w-9 shrink-0 rounded-full transition-colors duration-200 ${
-                      editNeedsFlip ? "bg-black dark:bg-white" : "bg-black/15 dark:bg-white/15"
-                    }`}
-                  >
-                    <span
-                      className={`absolute top-0.5 left-0.5 h-4 w-4 rounded-full bg-white shadow-sm transition-transform duration-200 dark:bg-neutral-900 ${
-                        editNeedsFlip ? "translate-x-4" : "translate-x-0"
-                      }`}
-                    />
-                  </button>
-                </label>
+                <EditSwitch label="FLIP IMAGE (FACE RIGHT)" checked={editNeedsFlip} onChange={setEditNeedsFlip} />
               )}
 
               {/* Hand-written note pyramid — fragrances only. A note pyramid
@@ -2126,135 +2150,137 @@ function ItemDetailPageContent() {
                   Worth knowing: a re-analysis DOES overwrite what you type
                   here, unlike NAME, which analysis leaves alone once set. */}
               {isFragrance(editCategory, editSubcategory) && (
-                <div className="flex flex-col gap-5">
+                <div className="flex flex-col gap-4">
                   {([
                     ["TOP NOTES", editNotesTop, setEditNotesTop, "bergamot, lemon, cardamom"],
                     ["MIDDLE NOTES", editNotesMiddle, setEditNotesMiddle, "sage, juniper, geranium"],
                     ["BASE NOTES", editNotesBase, setEditNotesBase, "amberwood, tonka, vetiver"],
                   ] as const).map(([label, value, setValue, placeholder]) => (
-                    <label
-                      key={label}
-                      className="flex flex-col gap-1 text-xs tracking-widest text-black/60 dark:text-white/60"
-                    >
+                    <label key={label} className="flex flex-col gap-1.5">
                       {label}
                       <input
                         type="text"
                         value={value}
                         onChange={(e) => setValue(e.target.value)}
                         placeholder={placeholder}
-                        className="border-b border-black/20 bg-transparent py-1 text-sm tracking-normal text-black placeholder:text-black/25 focus:border-black focus:outline-none dark:border-white/20 dark:text-white dark:placeholder:text-white/25 dark:focus:border-white"
+                        className={editField}
                       />
                     </label>
                   ))}
-                  <p className="text-xs tracking-widest text-black/30 dark:text-white/30">
-                    COMMA-SEPARATED · LEAVE ALL THREE EMPTY TO CLEAR
-                  </p>
+                  <p className="text-black/35 dark:text-white/35">COMMA-SEPARATED · LEAVE ALL THREE EMPTY TO CLEAR</p>
                 </div>
               )}
             </div>
 
-            <div className="flex flex-col gap-5">
-              <div className="flex gap-3">
-                <div className="flex min-w-0 flex-1 flex-col gap-2">
-                <label className="flex flex-col gap-1 text-xs tracking-widest text-black/60 dark:text-white/60">
-                  PHOTO (FRONT)
-                  {editFrontPreviewUrl ? (
-                    <img
-                      src={editFrontPreviewUrl}
-                      alt="Front preview"
-                      className="aspect-square w-full border border-black/10 bg-neutral-50 object-contain dark:border-white/10 dark:bg-neutral-800"
-                      style={editCategory === "SHOES" && editNeedsFlip ? { transform: "scaleX(-1)" } : undefined}
-                    />
-                  ) : item?.frontImageUrl ? (
-                    <img
-                      src={item.frontImageUrl}
-                      alt="Current front photo"
-                      className="aspect-square w-full border border-black/10 bg-neutral-50 object-contain dark:border-white/10 dark:bg-neutral-800"
-                      style={editCategory === "SHOES" && editNeedsFlip ? { transform: "scaleX(-1)" } : undefined}
-                    />
-                  ) : (
-                    <div className="aspect-square w-full border border-dashed border-black/10 bg-neutral-50 dark:border-white/10 dark:bg-neutral-800" />
-                  )}
-                  <input
-                    type="file"
-                    accept="image/*"
-                    onChange={(e) => setEditFrontImageFile(e.target.files?.[0] ?? null)}
-                    className="w-full text-xs"
-                  />
-                </label>
-                {!editFrontImageFile && item?.frontImageUrl && (
-                  <PhotoVersionControls
-                    version={item.frontPhotoVersion}
-                    busy={photoBusy.front}
-                    error={photoError.front}
-                    onEnhance={() => handleEnhanceSaved("front")}
-                    onShow={(version) => handleShowVersion("front", version)}
-                  />
-                )}
-                </div>
-
-                <div className="flex min-w-0 flex-1 flex-col gap-2">
-                <label className="flex flex-col gap-1 text-xs tracking-widest text-black/60 dark:text-white/60">
-                  PHOTO (BACK, OPTIONAL)
-                  {editBackPreviewUrl ? (
-                    <img
-                      src={editBackPreviewUrl}
-                      alt="Back preview"
-                      className="aspect-square w-full border border-black/10 bg-neutral-50 object-contain dark:border-white/10 dark:bg-neutral-800"
-                    />
-                  ) : item?.backImageUrl ? (
-                    <img
-                      src={item.backImageUrl}
-                      alt="Current back photo"
-                      className="aspect-square w-full border border-black/10 bg-neutral-50 object-contain dark:border-white/10 dark:bg-neutral-800"
-                    />
-                  ) : (
-                    <div className="aspect-square w-full border border-dashed border-black/10 bg-neutral-50 dark:border-white/10 dark:bg-neutral-800" />
-                  )}
-                  <input
-                    type="file"
-                    accept="image/*"
-                    onChange={(e) => setEditBackImageFile(e.target.files?.[0] ?? null)}
-                    className="w-full text-xs"
-                  />
-                </label>
-                {!editBackImageFile && item?.backImageUrl && (
-                  <PhotoVersionControls
-                    version={item.backPhotoVersion}
-                    busy={photoBusy.back}
-                    error={photoError.back}
-                    onEnhance={() => handleEnhanceSaved("back")}
-                    onShow={(version) => handleShowVersion("back", version)}
-                  />
-                )}
-                </div>
+            <div className="flex flex-col gap-4">
+              {/* The photos, each a rounded tile you tap to change, as the
+                  Add Item modal's photo rows say. */}
+              <div className="grid grid-cols-2 gap-3">
+                {(
+                  [
+                    {
+                      side: "front",
+                      title: "FRONT PHOTO",
+                      preview: editFrontPreviewUrl ?? item?.frontImageUrl ?? null,
+                      chosen: editFrontImageFile !== null,
+                      choose: setEditFrontImageFile,
+                      saved: item?.frontImageUrl,
+                      version: item?.frontPhotoVersion ?? null,
+                    },
+                    {
+                      side: "back",
+                      title: "BACK PHOTO",
+                      preview: editBackPreviewUrl ?? item?.backImageUrl ?? null,
+                      chosen: editBackImageFile !== null,
+                      choose: setEditBackImageFile,
+                      saved: item?.backImageUrl,
+                      version: item?.backPhotoVersion ?? null,
+                    },
+                  ] as const
+                ).map((photo) => (
+                  <div key={photo.side} className="flex min-w-0 flex-col gap-1.5">
+                    <span>{photo.title}</span>
+                    <label className="group block cursor-pointer overflow-hidden rounded-xl border border-black/10 transition-colors hover:border-black/30 has-[input:focus-visible]:border-black dark:border-white/10 dark:hover:border-white/30 dark:has-[input:focus-visible]:border-white">
+                      {photo.preview ? (
+                        <img
+                          src={photo.preview}
+                          alt={`${photo.chosen ? "New" : "Current"} ${photo.side} photo`}
+                          className="aspect-square w-full bg-neutral-50 object-contain dark:bg-neutral-800"
+                          style={
+                            photo.side === "front" && editCategory === "SHOES" && editNeedsFlip
+                              ? { transform: "scaleX(-1)" }
+                              : undefined
+                          }
+                        />
+                      ) : (
+                        <span className="flex aspect-square w-full items-center justify-center bg-neutral-50 text-black/25 dark:bg-neutral-800 dark:text-white/25">
+                          <svg
+                            xmlns="http://www.w3.org/2000/svg"
+                            viewBox="0 0 24 24"
+                            fill="none"
+                            stroke="currentColor"
+                            strokeWidth="1.5"
+                            strokeLinecap="round"
+                            strokeLinejoin="round"
+                            className="h-6 w-6"
+                            aria-hidden
+                          >
+                            <path d="M3 8.5A1.5 1.5 0 014.5 7h2.3l1.4-2h7.6l1.4 2h2.3A1.5 1.5 0 0121 8.5v9a1.5 1.5 0 01-1.5 1.5h-15A1.5 1.5 0 013 17.5z" />
+                            <circle cx="12" cy="13" r="3.5" />
+                          </svg>
+                        </span>
+                      )}
+                      <span className="block border-t border-black/10 px-3 py-2 text-black/45 transition-colors group-hover:text-black dark:border-white/10 dark:text-white/45 dark:group-hover:text-white">
+                        {photo.chosen ? "NEW · TAP TO CHANGE" : photo.preview ? "TAP TO CHANGE" : photo.side === "back" ? "OPTIONAL · TAP TO ADD" : "TAP TO ADD"}
+                      </span>
+                      <input
+                        type="file"
+                        accept="image/*"
+                        onChange={(e) => photo.choose(e.target.files?.[0] ?? null)}
+                        className="sr-only"
+                      />
+                    </label>
+                    {!photo.chosen && photo.saved && (
+                      <PhotoVersionControls
+                        version={photo.version}
+                        busy={photoBusy[photo.side]}
+                        error={photoError[photo.side]}
+                        onEnhance={() => handleEnhanceSaved(photo.side)}
+                        onShow={(version) => handleShowVersion(photo.side, version)}
+                      />
+                    )}
+                  </div>
+                ))}
               </div>
 
-              {/* Only when there's a new photo for it to apply to. Same pill
-                  switch as FLIP IMAGE above. */}
+              {/* Only when there's a new photo for it to apply to. */}
               {(editFrontImageFile || editBackImageFile) && (
-                <label className="flex items-center justify-between text-xs tracking-widest text-black/60 dark:text-white/60">
-                  ENHANCE NEW PHOTOS
-                  <button
-                    type="button"
-                    role="switch"
-                    aria-checked={editEnhance}
-                    onClick={() => setEditEnhance((prev) => !prev)}
-                    className={`relative h-5 w-9 shrink-0 rounded-full transition-colors duration-200 ${
-                      editEnhance ? "bg-black dark:bg-white" : "bg-black/15 dark:bg-white/15"
-                    }`}
-                  >
-                    <span
-                      className={`absolute top-0.5 left-0.5 h-4 w-4 rounded-full bg-white shadow-sm transition-transform duration-200 dark:bg-neutral-900 ${
-                        editEnhance ? "translate-x-4" : "translate-x-0"
-                      }`}
-                    />
-                  </button>
-                </label>
+                <EditSwitch label="ENHANCE NEW PHOTOS" checked={editEnhance} onChange={setEditEnhance} />
               )}
 
-              <details className="group/info text-xs tracking-widest text-black/60 dark:text-white/60">
-                <summary className="flex cursor-pointer list-none items-center gap-2 [&::-webkit-details-marker]:hidden">
+              {/* The Add Item modal's ADDITIONAL DETAILS row, folding open
+                  in place. MATERIAL and SILHOUETTE are hints for the AI's
+                  garment reading — "cotton", "oversized". Neither applies to
+                  a scent, and the fragrance panel replaces both rows, so
+                  they'd only be dead inputs there. VALUE stays, since a
+                  bottle has a price like anything else. Same
+                  prefilled-and-resubmitted behaviour as COLOR(S) above. */}
+              <details className="group/info rounded-xl border border-black/10 transition-colors open:border-black/20 dark:border-white/10 dark:open:border-white/20">
+                <summary className="flex cursor-pointer list-none items-center gap-4 rounded-xl p-4 [&::-webkit-details-marker]:hidden">
+                  <span className="min-w-0 flex-1">
+                    <span className="block text-xs text-black dark:text-white">ADDITIONAL DETAILS</span>
+                    <span className="mt-1 block truncate text-black/40 dark:text-white/40">
+                      {(isFragrance(editCategory, editSubcategory)
+                        ? [editItemValue]
+                        : [editMaterialHint, editSilhouetteHint, editItemValue]
+                      )
+                        .map((value) => value.trim())
+                        .filter(Boolean)
+                        .join(" · ")
+                        .toUpperCase() ||
+                        (isFragrance(editCategory, editSubcategory) ? "VALUE" : "MATERIAL, SILHOUETTE AND VALUE")}
+                    </span>
+                  </span>
                   <svg
                     xmlns="http://www.w3.org/2000/svg"
                     viewBox="0 0 24 24"
@@ -2263,50 +2289,43 @@ function ItemDetailPageContent() {
                     strokeWidth="2"
                     strokeLinecap="round"
                     strokeLinejoin="round"
-                    className="h-2.5 w-2.5 shrink-0 transition-transform duration-200 group-open/info:rotate-90"
+                    className="h-4 w-4 shrink-0 text-black/30 transition-transform duration-200 group-open/info:rotate-90 dark:text-white/30"
+                    aria-hidden
                   >
                     <path d="M9 6l6 6-6 6" />
                   </svg>
-                  ADDITIONAL INFO
                 </summary>
-                <div className="mt-3 flex flex-col gap-4">
-                  {/* MATERIAL and SILHOUETTE are hints for the AI's garment
-                      reading — "cotton", "oversized". Neither applies to a
-                      scent, and the fragrance panel replaces both rows, so
-                      they'd only be dead inputs here. ITEM VALUE below stays,
-                      since a bottle has a price like anything else. Same
-                      prefilled-and-resubmitted behaviour as COLOR(S) above. */}
+                <div className="flex flex-col gap-4 border-t border-black/10 p-4 dark:border-white/10">
                   {!isFragrance(editCategory, editSubcategory) && (
-                    <>
-                    <label className="flex flex-col gap-1">
-                      MATERIAL (OPTIONAL)
-                      <input
-                        value={editMaterialHint}
-                        onChange={(e) => setEditMaterialHint(e.target.value)}
-                        placeholder="e.g. cotton, denim, leather"
-                        className="border border-black/10 bg-white px-2 py-2 text-sm dark:border-white/10 dark:bg-neutral-900 dark:text-white"
-                      />
-                    </label>
-
-                    <label className="flex flex-col gap-1">
-                      SILHOUETTE (OPTIONAL)
-                      <input
-                        value={editSilhouetteHint}
-                        onChange={(e) => setEditSilhouetteHint(e.target.value)}
-                        placeholder="e.g. oversized, slim, wide-leg"
-                        className="border border-black/10 bg-white px-2 py-2 text-sm dark:border-white/10 dark:bg-neutral-900 dark:text-white"
-                      />
-                    </label>
-                    </>
+                    <div className="grid grid-cols-2 gap-3">
+                      <label className="flex min-w-0 flex-col gap-1.5">
+                        MATERIAL
+                        <input
+                          value={editMaterialHint}
+                          onChange={(e) => setEditMaterialHint(e.target.value)}
+                          placeholder="Cotton, denim"
+                          className={editField}
+                        />
+                      </label>
+                      <label className="flex min-w-0 flex-col gap-1.5">
+                        SILHOUETTE
+                        <input
+                          value={editSilhouetteHint}
+                          onChange={(e) => setEditSilhouetteHint(e.target.value)}
+                          placeholder="Oversized, slim"
+                          className={editField}
+                        />
+                      </label>
+                    </div>
                   )}
 
-                  <label className="flex flex-col gap-1">
-                    ITEM VALUE (OPTIONAL)
+                  <label className="flex flex-col gap-1.5">
+                    VALUE
                     <input
                       value={editItemValue}
                       onChange={(e) => setEditItemValue(e.target.value)}
                       placeholder="$67"
-                      className="border border-black/10 bg-white px-2 py-2 text-sm dark:border-white/10 dark:bg-neutral-900 dark:text-white"
+                      className={editField}
                     />
                   </label>
                 </div>
@@ -2314,46 +2333,54 @@ function ItemDetailPageContent() {
             </div>
           </div>
 
-          <div className="flex justify-end gap-3">
-            <button
-              type="button"
-              onClick={() => setShowEditForm(false)}
-              className="border border-black/10 px-8 py-2 text-xs tracking-widest dark:border-white/10"
-            >
-              CANCEL
-            </button>
+          <div className="flex gap-3">
             <button
               type="submit"
               disabled={isSavingEdit}
-              className="bg-black px-8 py-2 text-xs tracking-widest text-white disabled:opacity-50 dark:bg-neutral-200 dark:text-black"
+              className="flex-1 rounded-lg bg-black py-2 text-xs tracking-widest text-white disabled:opacity-50 dark:bg-neutral-200 dark:text-black"
             >
               {isSavingEdit ? "SAVING..." : "SAVE"}
+            </button>
+            <button
+              type="button"
+              onClick={() => setShowEditForm(false)}
+              className="flex-1 rounded-lg border border-black/10 py-2 text-xs tracking-widest dark:border-white/10"
+            >
+              CANCEL
             </button>
           </div>
         </form>
       </div>
 
-      {/* Delete confirmation */}
+      {/* Delete confirmation, in the closet's DID YOU MEAN dialog's style. */}
       {showDeleteConfirm && item && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/20">
-          <div className="flex w-80 flex-col gap-4 bg-white p-8 shadow-lg dark:bg-neutral-900">
-            <h2 className="text-xs tracking-widest">DELETE ITEM</h2>
-            <p className="text-sm text-black/60 dark:text-white/60">
-              This will permanently delete {item.name ?? item.code}. This can&apos;t be
-              undone.
-            </p>
-            <div className="flex gap-2">
+        <div className="animate-fade-in fixed inset-0 z-50 flex items-center justify-center bg-black/20 p-4">
+          <div
+            role="alertdialog"
+            aria-modal="true"
+            aria-labelledby="delete-item-title"
+            className="flex w-[360px] max-w-full flex-col gap-5 rounded-2xl border border-black/5 bg-white p-6 shadow-lg dark:border-white/10 dark:bg-neutral-900"
+          >
+            <div className="flex flex-col gap-2">
+              <h2 id="delete-item-title" className="text-xs tracking-widest">
+                DELETE ITEM
+              </h2>
+              <p className="text-sm text-black/60 dark:text-white/60">
+                This will permanently delete {item.name ?? item.code}. This can&apos;t be undone.
+              </p>
+            </div>
+            <div className="flex gap-3">
               <button
                 onClick={handleDelete}
                 disabled={isDeleting}
-                className="flex-1 bg-black py-2 text-xs tracking-widest text-white disabled:opacity-50 dark:bg-neutral-200 dark:text-black"
+                className="flex-1 rounded-lg bg-black py-2 text-xs tracking-widest text-white disabled:opacity-50 dark:bg-neutral-200 dark:text-black"
               >
                 {isDeleting ? "DELETING..." : "DELETE"}
               </button>
               <button
                 type="button"
                 onClick={() => setShowDeleteConfirm(false)}
-                className="flex-1 border border-black/10 py-2 text-xs tracking-widest dark:border-white/10"
+                className="flex-1 rounded-lg border border-black/10 py-2 text-xs tracking-widest dark:border-white/10"
               >
                 CANCEL
               </button>

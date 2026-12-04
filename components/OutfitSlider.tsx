@@ -322,7 +322,7 @@ export function OutfitSlider({
                       src={entry.img}
                       alt=""
                       draggable={false}
-                      className={`h-full w-full object-contain p-[8%] ${entry.flip ? "-scale-x-100" : ""}`}
+                      className={`h-full w-full object-contain p-[3%] ${entry.flip ? "-scale-x-100" : ""}`}
                     />
                   ) : (
                     <span className="px-1 text-center text-[10px] tracking-widest text-black/30 dark:text-white/30">
