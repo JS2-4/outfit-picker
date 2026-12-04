@@ -23,8 +23,7 @@ Built with Next.js, Convex and the Anthropic API.
   colour, proportion, cohesion, and footwear/accessories. Each part of an
   outfit has its own slider (shirt, two outerwear layers, pants, footwear,
   hat, chain, bag), and the part you're picking lights up on a line drawing of
-  a male or female model. An outfit needs at least a shirt, pants and
-  footwear.
+  the model. An outfit needs at least a shirt, pants and footwear.
 
 ## Stack
 

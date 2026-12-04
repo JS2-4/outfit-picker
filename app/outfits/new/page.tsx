@@ -8,7 +8,7 @@ import type { FunctionReturnType } from "convex/server"
 import { useDeviceMutation, useDeviceQuery } from "@/contexts/device"
 import { api } from "@/convex/_generated/api"
 import { Id } from "@/convex/_generated/dataModel"
-import { OutfitModel, type Body, type ModelPart } from "@/components/OutfitModel"
+import { OutfitModel, type ModelPart } from "@/components/OutfitModel"
 import { OutfitSlider, type SliderEntry } from "@/components/OutfitSlider"
 
 // BUILD OUTFIT. Every part of an outfit has its own slider, so there's no
@@ -16,30 +16,30 @@ import { OutfitSlider, type SliderEntry } from "@/components/OutfitSlider"
 // along with the same part of the model drawing beside it.
 //
 // On a wide screen the rows are stacked on the left (they scroll) and the
-// model stands on the right. On a phone the model is on top and one row at a
-// time sits in a sheet below it, with tabs to switch rows.
+// model stands on the right, as tall as the window allows. On a phone the
+// model is on top and one row at a time sits in a sheet below it, with tabs
+// to switch rows.
 
 type Item = FunctionReturnType<typeof api.items.getAllItems>[number]
-type Slot = Exclude<ModelPart, "body">
+type Slot = ModelPart
 
 type Row = {
-  key: ModelPart
+  key: Slot
   // Under the model while this row is lit.
   caption: string
   // On the phone's tabs.
   tab: string
-  // In "No hat", "Previous hat" and the save reminder.
+  // In "No hat" and "Previous hat".
   noun: string
   // What goes in this row.
-  holds?: (item: Item) => boolean
+  holds: (item: Item) => boolean
   // In the frame when the closet has nothing for this row.
-  emptyNote?: string
+  emptyNote: string
 }
 
 // Outerwear is split in two layers: hoodies go under, everything else over.
 // HAT, CHAIN and BAG are the accessories with a place on the drawing.
 const ROWS: Row[] = [
-  { key: "body", caption: "BODY", tab: "BODY", noun: "body" },
   {
     key: "shirt",
     caption: "SHIRT",
@@ -124,45 +124,15 @@ const NEEDED: { slot: Slot; words: string }[] = [
   { slot: "shoes", words: "FOOTWEAR" },
 ]
 
-const BODIES: SliderEntry[] = [
-  { key: "MALE", label: "Male", img: "/outfit-model/male.png" },
-  { key: "FEMALE", label: "Female", img: "/outfit-model/female.png" },
-]
-
-// The body last picked here, kept in this browser. Until one is, it's the
-// SEX from SIZING HELP, or male.
-const BODY_KEY = "wardroberBody"
-const BODY_PICKED = "wardrober:body-picked"
-let bodyThisVisit: Body | null = null
-
-function readBody(): Body | null {
-  try {
-    const saved = localStorage.getItem(BODY_KEY)
-    if (saved === "MALE" || saved === "FEMALE") return saved
-  } catch {
-    // Storage is blocked (some private modes): remembered for this visit.
-  }
-  return bodyThisVisit
+// The window's size, for sizing the rows' sliders to it. The server has no
+// window; it renders as a 1440x900 one, and the browser corrects that as it
+// takes over.
+function subscribeToResize(onChange: () => void): () => void {
+  window.addEventListener("resize", onChange)
+  return () => window.removeEventListener("resize", onChange)
 }
-
-function subscribeBody(onChange: () => void): () => void {
-  window.addEventListener("storage", onChange)
-  window.addEventListener(BODY_PICKED, onChange)
-  return () => {
-    window.removeEventListener("storage", onChange)
-    window.removeEventListener(BODY_PICKED, onChange)
-  }
-}
-
-function saveBody(body: Body) {
-  bodyThisVisit = body
-  try {
-    localStorage.setItem(BODY_KEY, body)
-  } catch {
-    // See readBody.
-  }
-  window.dispatchEvent(new Event(BODY_PICKED))
-}
+const windowWidth = () => window.innerWidth
+const windowHeight = () => window.innerHeight
 
 function errorText(error: unknown, fallback: string): string {
   if (error instanceof ConvexError && typeof error.data === "string") return error.data.toUpperCase()
@@ -178,19 +148,24 @@ function listWords(words: string[]): string {
 export default function NewOutfitPage() {
   const router = useRouter()
   const items = useDeviceQuery(api.items.getAllItems)
-  const profile = useDeviceQuery(api.sizing.getBodyProfile)
   const createOutfit = useDeviceMutation(api.outfits.createOutfit)
 
   const [picks, setPicks] = useState(NOTHING)
   // The row being picked, lit on the model. null shows the whole outfit
   // evenly (click the big piece of the lit row to get there).
-  const [lit, setLit] = useState<ModelPart | null>("shirt")
+  const [lit, setLit] = useState<Slot | null>("shirt")
   const [isSaving, setIsSaving] = useState(false)
   const [note, setNote] = useState<string | null>(null)
   const noteTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
 
-  const savedBody = useSyncExternalStore(subscribeBody, readBody, () => null)
-  const body: Body = savedBody ?? (profile?.sex === "FEMALE" ? "FEMALE" : "MALE")
+  const width = useSyncExternalStore(subscribeToResize, windowWidth, () => 1440)
+  const height = useSyncExternalStore(subscribeToResize, windowHeight, () => 900)
+  // The big piece in each row on a wide screen: about an eighth of the
+  // window's height, from 112 to 168px, and never so big that the rows'
+  // column (just over half the width) holds fewer than two small pieces
+  // either side of it.
+  const rowsWidth = (Math.min(width, 1760) - 120) * 0.535
+  const rowSize = Math.round(Math.min(168, Math.max(112, Math.min(height * 0.13, rowsWidth / 4.6))))
 
   const itemsById = new Map((items ?? []).map((item) => [item._id, item]))
   // A pick whose piece has since been deleted counts as nothing.
@@ -219,19 +194,8 @@ export default function NewOutfitPage() {
   }, [lit])
 
   const rows = ROWS.map((row) => {
-    if (row.key === "body") {
-      return {
-        row,
-        entries: BODIES,
-        index: body === "FEMALE" ? 1 : 0,
-        pieceName: body === "FEMALE" ? "Female" : "Male",
-        swatch: null as string | null,
-        pick: (index: number) => saveBody(index === 1 ? "FEMALE" : "MALE"),
-      }
-    }
-    const slot = row.key as Slot
-    const choices = (items ?? []).filter((item) => row.holds!(item))
-    const piece = picked(slot)
+    const choices = (items ?? []).filter(row.holds)
+    const piece = picked(row.key)
     const entries: SliderEntry[] = [
       {
         key: "none",
@@ -253,30 +217,30 @@ export default function NewOutfitPage() {
       pieceName: piece ? (piece.name ?? piece.code) : "Nothing picked",
       swatch: piece ? (piece.colors?.[0]?.hex ?? piece.primaryColor?.hex ?? null) : null,
       pick: (index: number) =>
-        setPicks((current) => ({ ...current, [slot]: index === 0 ? null : (choices[index - 1]?._id ?? null) })),
+        setPicks((current) => ({ ...current, [row.key]: index === 0 ? null : (choices[index - 1]?._id ?? null) })),
     }
   })
 
-  function choose(key: ModelPart, pick: (index: number) => void, index: number) {
+  function choose(key: Slot, pick: (index: number) => void, index: number) {
     pick(index)
     setLit(key)
   }
 
   // The big piece of a row: lights the row up, or, if it's lit already,
   // shows the whole outfit.
-  function toggleLit(key: ModelPart) {
+  function toggleLit(key: Slot) {
     setLit((current) => (current === key ? null : key))
   }
 
   const litRow = rows.find((entry) => entry.row.key === lit) ?? null
-  const wornCount = (Object.keys(NOTHING) as Slot[]).filter((slot) => picked(slot)).length
+  const wornCount = ROWS.filter((row) => picked(row.key)).length
   const caption = litRow
     ? { label: litRow.row.caption, name: litRow.pieceName, swatch: litRow.swatch }
     : { label: "WHOLE OUTFIT", name: wornCount === 1 ? "1 piece" : `${wornCount} pieces`, swatch: null }
   const modelLabel = litRow
     ? `The model, with the ${litRow.row.caption.toLowerCase()} lit up`
     : "The model, with the whole outfit"
-  const worn = (part: ModelPart) => part === "body" || picked(part as Slot) !== null
+  const worn = (part: ModelPart) => picked(part) !== null
 
   const missing = NEEDED.filter(({ slot }) => !picked(slot))
   const canSave = missing.length === 0
@@ -311,7 +275,8 @@ export default function NewOutfitPage() {
   }
 
   // The phone shows one row at a time: the lit one, or the shirt.
-  const sheet = litRow ?? rows[1]
+  const sheet = litRow ?? rows[0]
+  const rowLabel = (row: Row) => row.caption.charAt(0) + row.caption.slice(1).toLowerCase()
 
   const captionBlock = (
     <div className="flex min-h-11 shrink-0 flex-col items-center gap-2 text-center">
@@ -384,47 +349,52 @@ export default function NewOutfitPage() {
         </p>
       </header>
 
-      {/* Wide screens: the rows, then the model. */}
-      <div className="hidden min-h-0 flex-1 gap-8 px-8 py-6 lg:flex">
-        <div className="flex min-h-0 w-full max-w-[780px] flex-col gap-2.5 overflow-y-auto pr-1.5 [scrollbar-width:thin]">
-          {rows.map(({ row, entries, index, pick }) => {
-            const on = lit === row.key
-            return (
-              <div
-                key={row.key}
-                data-row={row.key}
-                className={`shrink-0 rounded-[18px] border px-2 py-3 transition-colors duration-200 ${
-                  on
-                    ? "border-black/50 bg-black/[0.03] dark:border-white/55 dark:bg-white/[0.045]"
-                    : "border-black/10 dark:border-white/10"
-                }`}
-              >
-                <OutfitSlider
-                  entries={entries}
-                  index={index}
-                  onPick={(next) => choose(row.key, pick, next)}
-                  onPickedClick={() => toggleLit(row.key)}
-                  size={120}
-                  label={row.caption.charAt(0) + row.caption.slice(1).toLowerCase()}
-                  lit={on}
-                  arrows
-                  emptyNote={items === undefined ? undefined : row.emptyNote}
-                />
-              </div>
-            )
-          })}
-        </div>
+      {/* Wide screens: the rows, then the model, sharing the width about
+          evenly, so neither ends up stranded at one side of a big screen. */}
+      <div className="hidden min-h-0 flex-1 lg:flex">
+        <div className="mx-auto flex min-h-0 w-full max-w-[1760px] flex-1 gap-10 px-10 py-6">
+          {/* Scrolls without a scrollbar. The last rows fade out at the
+              bottom edge, which is the sign there's more; the padding under
+              them lets the last one scroll clear of the fade. */}
+          <div className="no-scrollbar flex min-h-0 min-w-0 flex-[1.15] flex-col gap-2.5 overflow-y-auto pb-12 [mask-image:linear-gradient(to_bottom,black_calc(100%_-_48px),transparent)]">
+            {rows.map(({ row, entries, index, pick }) => {
+              const on = lit === row.key
+              return (
+                <div
+                  key={row.key}
+                  data-row={row.key}
+                  className={`shrink-0 rounded-[18px] border px-2 py-3 transition-colors duration-200 ${
+                    on
+                      ? "border-black/50 bg-black/[0.03] dark:border-white/55 dark:bg-white/[0.045]"
+                      : "border-black/10 dark:border-white/10"
+                  }`}
+                >
+                  <OutfitSlider
+                    entries={entries}
+                    index={index}
+                    onPick={(next) => choose(row.key, pick, next)}
+                    onPickedClick={() => toggleLit(row.key)}
+                    size={rowSize}
+                    label={rowLabel(row)}
+                    lit={on}
+                    arrows
+                    emptyNote={items === undefined ? undefined : row.emptyNote}
+                  />
+                </div>
+              )
+            })}
+          </div>
 
-        <aside className="flex min-w-0 flex-1 flex-col items-center justify-center gap-5 border-l border-black/10 pl-8 dark:border-white/10">
-          <OutfitModel
-            body={body}
-            lit={lit}
-            worn={worn}
-            label={modelLabel}
-            className="h-[min(724px,calc(100dvh-190px))] shrink-0"
-          />
-          {captionBlock}
-        </aside>
+          <aside className="flex min-w-0 flex-1 flex-col items-center justify-center gap-5 border-l border-black/10 pl-10 dark:border-white/10">
+            <OutfitModel
+              lit={lit}
+              worn={worn}
+              label={modelLabel}
+              className="h-[min(1000px,calc(100dvh-200px))] shrink-0"
+            />
+            {captionBlock}
+          </aside>
+        </div>
       </div>
 
       {/* Phones and narrow windows: the model on top, one row in the sheet. */}
@@ -432,7 +402,6 @@ export default function NewOutfitPage() {
         <div className="flex min-h-0 flex-1 flex-col items-center gap-3 px-4 pb-3 pt-4">
           <div className="relative min-h-0 w-full flex-1">
             <OutfitModel
-              body={body}
               lit={lit}
               worn={worn}
               label={modelLabel}
@@ -472,7 +441,7 @@ export default function NewOutfitPage() {
             index={sheet.index}
             onPick={(next) => choose(sheet.row.key, sheet.pick, next)}
             size={96}
-            label={sheet.row.caption.charAt(0) + sheet.row.caption.slice(1).toLowerCase()}
+            label={rowLabel(sheet.row)}
             emptyNote={items === undefined ? undefined : sheet.row.emptyNote}
             tileClassName="border border-black/10 bg-white dark:border-white/15 dark:bg-neutral-800"
           />
