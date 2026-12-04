@@ -15,10 +15,12 @@ Built with Next.js, Convex and the Anthropic API.
   the garment is filed by the category and type you pick. AI checks the photo
   against them, and asks "did you mean ...?" when it looks like something
   else.
-- **Analyse.** Claude tags colour, material, silhouette and brand, and suggests
-  complementary colours for the rest of an outfit. A piece's page shows them
-  with the pieces in your closet that come in those colours, and starts an
-  outfit with it.
+- **Analyse.** Claude tags colour, material, silhouette and brand, writes a
+  line about the piece, and suggests complementary colours for the rest of an
+  outfit. A piece's page shows them with the pieces in your closet that come
+  in those colours, and starts an outfit with it; its PIECE DETAILS has the
+  full details, styling and analytics in tabs. Brand and size can be typed in
+  from the edit menu.
 - **Fragrances** get their own treatment: note pyramid, longevity, projection,
   and when to wear them, grounded with live web search.
 - **Build outfits** from the catalogue and have them scored across silhouette,

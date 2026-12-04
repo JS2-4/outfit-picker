@@ -1,8 +1,18 @@
 "use client"
 
-import { Suspense, useEffect, useRef, useState, ViewTransition, type ReactNode } from "react"
+import {
+  Suspense,
+  useEffect,
+  useRef,
+  useState,
+  useSyncExternalStore,
+  ViewTransition,
+  type CSSProperties,
+  type ReactNode,
+} from "react"
 import Link from "next/link"
 import { useParams, useRouter, useSearchParams } from "next/navigation"
+import type { FunctionReturnType } from "convex/server"
 import { useDeviceAction, useDeviceMutation, useDeviceQuery } from "@/contexts/device"
 import { api } from "@/convex/_generated/api"
 import { Id } from "@/convex/_generated/dataModel"
@@ -578,6 +588,201 @@ function formatDate(timestamp: number): string {
   return `${month}/${day}/${year}`
 }
 
+// "Dark gray", "Light blue", "Navy": a colour's name in words, with the
+// piece's tone in front of its main colour. Black and white don't take one.
+function colorWords(name: string, shade?: string | null): string {
+  const toneless = name.toUpperCase() === "BLACK" || name.toUpperCase() === "WHITE"
+  const tone = toneless ? "" : shade === "DARK" ? "dark " : shade === "LIGHT" ? "light " : ""
+  const words = `${tone}${name.toLowerCase()}`
+  return words.charAt(0).toUpperCase() + words.slice(1)
+}
+
+// "LONG SLEEVE" → "Long Sleeve", "oversized, cropped" → "Oversized, Cropped".
+function titleCase(text: string): string {
+  return text.toLowerCase().replace(/(^|[\s,/(-])([a-z])/g, (_, lead: string, letter: string) => lead + letter.toUpperCase())
+}
+
+// ---- the window, for the wide layout --------------------------------------
+// From 1024px wide the page is laid out as the PIECE DETAILS mockup is: the
+// photo card on the left, the details beside it. It's drawn for a 1440x829
+// window, the mockup's shape, and scaled as a whole to fit the window it's
+// in (CSS zoom), like the outfit builder, so it keeps the mockup's spacing
+// on any screen. A wider window gets even margins either side, a taller one
+// even space above and below; the header above stays 72px. It's never drawn
+// below 0.8 so the type stays readable: a narrower window gets narrower
+// columns, and a very short one scrolls. The server has no window and
+// renders it as a 1440x900 one.
+const DESIGN_WIDTH = 1440
+const DESIGN_HEIGHT = 829
+const HEADER_HEIGHT = 72
+const MIN_SCALE = 0.8
+// The canvas's padding and the gap between its columns, as its classes have
+// them (lg:px-[55px] lg:pt-6 lg:pb-16, lg:gap-x-[60px]).
+const PAD_X = 55
+const PAD_Y = 24 + 64
+const GAP = 60
+
+function subscribeToResize(onChange: () => void): () => void {
+  window.addEventListener("resize", onChange)
+  return () => window.removeEventListener("resize", onChange)
+}
+const windowWidth = () => window.innerWidth
+const windowHeight = () => window.innerHeight
+
+// ---- PIECE DETAILS ---------------------------------------------------------
+// The piece's details, styling and analytics, in tabs: over the page on a
+// phone, in place of the details column on a wide screen. The open tab is in
+// the address (#details, #styling, #analytics), so the back button closes
+// it as you'd expect on a phone, and switching tabs doesn't add to history.
+type DetailsTab = "details" | "styling" | "analytics"
+
+const DETAILS_TABS: { key: DetailsTab; label: string }[] = [
+  { key: "details", label: "DETAILS" },
+  { key: "styling", label: "STYLING" },
+  { key: "analytics", label: "ANALYTICS" },
+]
+
+// pushState and replaceState don't fire an event of their own.
+const HASH_CHANGED = "wardrober:piece-hash"
+
+function subscribeToHash(onChange: () => void): () => void {
+  window.addEventListener("popstate", onChange)
+  window.addEventListener("hashchange", onChange)
+  window.addEventListener(HASH_CHANGED, onChange)
+  return () => {
+    window.removeEventListener("popstate", onChange)
+    window.removeEventListener("hashchange", onChange)
+    window.removeEventListener(HASH_CHANGED, onChange)
+  }
+}
+const currentHash = () => window.location.hash.slice(1)
+const pageAddress = () => `${window.location.pathname}${window.location.search}`
+
+// Next.js keeps its own copy of the address, and syncs it from a pushState or
+// replaceState whose state isn't one of its own, so neither is passed
+// window.history.state.
+function showDetails(tab: DetailsTab) {
+  const address = `${pageAddress()}#${tab}`
+  if (DETAILS_TABS.some((entry) => `#${entry.key}` === window.location.hash)) {
+    window.history.replaceState({ pieceDetails: window.history.state?.pieceDetails === true }, "", address)
+  } else {
+    window.history.pushState({ pieceDetails: true }, "", address)
+  }
+  window.dispatchEvent(new Event(HASH_CHANGED))
+}
+
+function hideDetails() {
+  // Opened from this page: step back to before it was. Opened by the address
+  // (a reload, or a link), there's nothing on this page to step back to.
+  if (window.history.state?.pieceDetails === true) {
+    window.history.back()
+    return
+  }
+  window.history.replaceState({}, "", pageAddress())
+  window.dispatchEvent(new Event(HASH_CHANGED))
+}
+
+type ClosetPiece = FunctionReturnType<typeof api.items.getAllItems>[number]
+
+// A piece from the closet, as a tile that opens its page. `named` adds its
+// name under it.
+function PieceTile({ piece, named = false }: { piece: ClosetPiece; named?: boolean }) {
+  const label = piece.name ?? piece.code
+  return (
+    <Link href={`/item/${piece._id}`} title={label} className="group flex min-w-0 flex-col gap-1.5 lg:gap-[8px]">
+      <span className="flex aspect-square items-center justify-center overflow-hidden rounded-xl border border-black/10 bg-neutral-50 p-2 transition-colors group-hover:border-black/30 lg:aspect-[5/4] lg:rounded-[8px] lg:p-[10px] dark:border-white/10 dark:bg-neutral-900 dark:group-hover:border-white/30">
+        {piece.frontImageUrl ? (
+          <img
+            src={piece.frontImageUrl}
+            alt={label}
+            className="h-full w-full object-contain"
+            style={piece.needsFlip ? { transform: "scaleX(-1)" } : undefined}
+          />
+        ) : (
+          <span className="text-[10px] tracking-widest text-black/30 dark:text-white/30">{piece.code}</span>
+        )}
+      </span>
+      {named && <span className="truncate text-[11px] text-black/55 lg:text-[12px] dark:text-white/55">{label}</span>}
+    </Link>
+  )
+}
+
+// One line of a PIECE DETAILS list: what it is on the left, the value on
+// the right.
+function DetailRow({ label, value }: { label: string; value: ReactNode }) {
+  return (
+    <div className="flex items-baseline justify-between gap-6 border-b border-black/10 py-3.5 text-[14px] lg:py-[15px] lg:text-[15px] dark:border-white/10">
+      <dt className="shrink-0 text-black/50 dark:text-white/50">{label}</dt>
+      <dd className="min-w-0 text-right">{value}</dd>
+    </div>
+  )
+}
+
+const detailsHeading = "text-[12px] font-medium tracking-[0.25em] lg:text-[13px]"
+const detailsNote = "text-[13px] text-black/40 lg:text-[14px] dark:text-white/40"
+
+function ChevronIcon({ direction, className }: { direction: "left" | "right"; className?: string }) {
+  return (
+    <svg
+      xmlns="http://www.w3.org/2000/svg"
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.6"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      className={className}
+      aria-hidden
+    >
+      <path d={direction === "left" ? "M15 5l-7 7 7 7" : "M9 5l7 7-7 7"} />
+    </svg>
+  )
+}
+
+// The bars beside PIECE ANALYTICS.
+function BarsIcon({ className }: { className?: string }) {
+  return (
+    <svg
+      xmlns="http://www.w3.org/2000/svg"
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.6"
+      strokeLinecap="round"
+      className={className}
+      aria-hidden
+    >
+      <path d="M5 20v-6M10 20V6M15 20v-9M20 20v-4" />
+    </svg>
+  )
+}
+
+// For a column that scrolls on its own: marks it data-more while there's
+// more of it below, which fades its foot (.fade-more in app/globals.css), so
+// a column cut off by the edge of the photo card reads as one that goes on.
+// A ref callback; React runs what it returns when the column goes.
+function fadeWhenMoreBelow(column: HTMLElement | null) {
+  if (!column) return
+  const update = () =>
+    column.toggleAttribute("data-more", column.scrollTop + column.clientHeight < column.scrollHeight - 2)
+  // The column, and the one box holding everything in it, which grows with
+  // whatever's added or opened inside.
+  const resized = new ResizeObserver(update)
+  resized.observe(column)
+  if (column.firstElementChild) resized.observe(column.firstElementChild)
+  column.addEventListener("scroll", update, { passive: true })
+  update()
+  return () => {
+    resized.disconnect()
+    column.removeEventListener("scroll", update)
+  }
+}
+
+// How strong a colour pairing is, in words, for the COLOR row.
+function pairWords(tier?: string): string {
+  return tier ? `${tier.toLowerCase()} pair` : "pairs with it"
+}
+
 function ItemDetailPageContent() {
   const params = useParams()
   const router = useRouter()
@@ -596,15 +801,36 @@ function ItemDetailPageContent() {
   const [isAnalyzing, setIsAnalyzing] = useState(false)
   const [showDeleteConfirm, setShowDeleteConfirm] = useState(false)
   const [isDeleting, setIsDeleting] = useState(false)
-  // VIEW PIECE ANALYTICS — DATE ADDED, TIMES WORN and ITEM VALUE, opened
-  // under the link at the bottom of the details.
-  const [showAnalytics, setShowAnalytics] = useState(false)
   // Which photo the card shows (front, then back), and a swipe across it.
   const [photoIndex, setPhotoIndex] = useState(0)
   const photoSwipe = useRef<{ x: number; pointer: number } | null>(null)
-  // STYLE WITH → From your wardrobe shows four pieces until VIEW ALL.
-  const [showAllPairs, setShowAllPairs] = useState(false)
+  // The dot named beside COLOR on a phone.
+  const [activeDot, setActiveDot] = useState(0)
   const allItems = useDeviceQuery(api.items.getAllItems)
+
+  // The wide layout's scale and size (see DESIGN_WIDTH).
+  const width = useSyncExternalStore(subscribeToResize, windowWidth, () => DESIGN_WIDTH)
+  const height = useSyncExternalStore(subscribeToResize, windowHeight, () => 900)
+  const scale = Math.max(
+    MIN_SCALE,
+    Math.min(width / DESIGN_WIDTH, (height - HEADER_HEIGHT) / (DESIGN_HEIGHT - HEADER_HEIGHT))
+  )
+  const canvasWidth = Math.min(DESIGN_WIDTH, width / scale)
+  const canvasHeight = Math.max(DESIGN_HEIGHT - HEADER_HEIGHT, Math.floor((height - HEADER_HEIGHT) / scale))
+  // The photo card fills its column. Given more height than the design has,
+  // it's never much taller than wide; in a narrow window it keeps the
+  // design's height, for the details beside it, and is taller than wide.
+  const cardHeight = Math.round(
+    Math.min(
+      canvasHeight - PAD_Y,
+      Math.max(((canvasWidth - 2 * PAD_X - GAP) / 2) * 1.06, DESIGN_HEIGHT - HEADER_HEIGHT - PAD_Y)
+    )
+  )
+
+  // PIECE DETAILS, when open, and on which tab.
+  const hash = useSyncExternalStore(subscribeToHash, currentHash, () => "")
+  const openTab = DETAILS_TABS.find((tab) => tab.key === hash)?.key ?? null
+  const detailsOpen = openTab !== null
 
   // EDIT menu state — mirrors the Add Item form's fields (CATEGORY, TYPE,
   // NAME, PHOTOS, MATERIAL/SILHOUETTE/ITEM VALUE), plus COLOR(S) and
@@ -625,6 +851,8 @@ function ItemDetailPageContent() {
   const [editMaterialHint, setEditMaterialHint] = useState("")
   const [editSilhouetteHint, setEditSilhouetteHint] = useState("")
   const [editItemValue, setEditItemValue] = useState("")
+  const [editBrand, setEditBrand] = useState("")
+  const [editSize, setEditSize] = useState("")
   // Manual override for the AI's footwear orientation guess (needsFlip) —
   // only ever meaningful while editCategory is SHOES (FOOTWEAR), gated in
   // the JSX below. AI left/right detection is never going to be perfectly
@@ -708,14 +936,6 @@ function ItemDetailPageContent() {
     ? [...(item.silhouette ?? "").split(","), item.material ?? ""].map((part) => part.trim()).filter(Boolean)
     : []
 
-  // "Dark black", "Light grey", "Navy": a colour's name in words, with the
-  // piece's tone in front of its main colour.
-  function colorWords(name: string, shade?: string | null): string {
-    const tone = shade === "DARK" ? "dark " : shade === "LIGHT" ? "light " : ""
-    const words = `${tone}${name.toLowerCase()}`
-    return words.charAt(0).toUpperCase() + words.slice(1)
-  }
-
   // STYLE WITH → From your wardrobe: the closet's other kinds of piece in any
   // of this one's complementary colours. The strongest pairings come first,
   // and one of each kind before any second of a kind, so four tiles show
@@ -749,7 +969,22 @@ function ItemDetailPageContent() {
     }
   }
   const wardrobePairs = [...firstOfKind, ...moreOfKind].map((entry) => entry.other)
-  const shownPairs = showAllPairs ? wardrobePairs : wardrobePairs.slice(0, 4)
+  const pairColors = item?.complementaryColors ?? []
+  const fragrance = item ? isFragrance(item.category, item.subcategory) : false
+
+  // COLOR on a phone: the piece's own colours, ringed when picked, then the
+  // colours that go with it, five dots in all. The picked one is named
+  // beside COLOR; it starts on the piece's main colour.
+  const colorDots = [
+    ...displayColors.slice(0, 3).map((color, index) => ({
+      hex: index === 0 ? shadeHex(color.hex, item?.colorShade) : color.hex,
+      words: colorWords(color.name, index === 0 ? item?.colorShade : undefined),
+    })),
+    ...pairColors
+      .slice(0, Math.max(0, 5 - Math.min(3, displayColors.length)))
+      .map((color) => ({ hex: color.hex, words: `${titleCase(color.name)} · ${pairWords(color.tier)}` })),
+  ]
+  const shownDot = Math.min(activeDot, colorDots.length - 1)
 
   // BUILD OUTFIT WITH THIS PIECE is for the pieces the outfit builder has a
   // row for.
@@ -777,10 +1012,10 @@ function ItemDetailPageContent() {
   ]
 
   // ESC closes whichever layer is "on top": the delete confirmation first,
-  // then the edit menu, then the PIECE ANALYTICS bubble, and only falls
-  // through to leaving the page entirely if none of those are open.
-  // Computed above the `item === null` early return below since hooks
-  // can't be called conditionally.
+  // then the edit menu, then PIECE DETAILS, and only falls through to
+  // leaving the page entirely if none of those are open. Computed above the
+  // `item === null` early return below since hooks can't be called
+  // conditionally.
   useEffect(() => {
     function handleKeyDown(e: KeyboardEvent) {
       if (e.key !== "Escape") return
@@ -788,26 +1023,15 @@ function ItemDetailPageContent() {
         setShowDeleteConfirm(false)
       } else if (showEditForm) {
         setShowEditForm(false)
-      } else if (showAnalytics) {
-        setShowAnalytics(false)
+      } else if (detailsOpen) {
+        hideDetails()
       } else {
         router.push(closeHref)
       }
     }
     document.addEventListener("keydown", handleKeyDown)
     return () => document.removeEventListener("keydown", handleKeyDown)
-  }, [showDeleteConfirm, showEditForm, showAnalytics, closeHref, router])
-
-  // PIECE ANALYTICS deliberately has NO click-outside handler, unlike the
-  // SORT BY dropdown on the grid page. It's a panel you read alongside the
-  // rest of the item — you'll click the photo, scroll the details, open a
-  // WHEN TO APPLY row — and closing it on the first stray click made it
-  // impossible to keep the stats visible while doing any of that. It closes
-  // on its own link, on Escape, or when you leave the page, which unmounts
-  // this component and resets the state with it.
-  //
-  // SORT BY keeps its click-outside because it's a menu: you open it to make
-  // one choice, and it should get out of the way the moment you're done.
+  }, [showDeleteConfirm, showEditForm, detailsOpen, closeHref, router])
 
   // Live preview URLs for the edit menu's photo inputs, same pattern as the
   // Add Item form in app/page.tsx.
@@ -847,6 +1071,8 @@ function ItemDetailPageContent() {
     setEditMaterialHint(item.materialHint ?? "")
     setEditSilhouetteHint(item.silhouetteHint ?? "")
     setEditItemValue(item.itemValue ?? "")
+    setEditBrand(item.brand ?? "")
+    setEditSize(item.size ?? "")
     setEditNeedsFlip(item.needsFlip ?? false)
     setEditNotesTop((item.fragranceNotes?.top ?? []).join(", "))
     setEditNotesMiddle((item.fragranceNotes?.middle ?? []).join(", "))
@@ -990,6 +1216,9 @@ function ItemDetailPageContent() {
         materialHint: editMaterialHint || undefined,
         silhouetteHint: editSilhouetteHint || undefined,
         itemValue: editItemValue || undefined,
+        // Always sent, so emptying the field clears it.
+        brand: editBrand,
+        size: editSize,
         needsFlip: editCategory === "SHOES" ? editNeedsFlip : undefined,
         // Only sent for fragrances, so editing a shirt never touches this.
         // All three fields empty sends null, which clears stored notes — that
@@ -1018,7 +1247,19 @@ function ItemDetailPageContent() {
   }
 
   return (
-    <main className="flex h-dvh flex-col overflow-hidden bg-white text-black dark:bg-neutral-950 dark:text-white">
+    <main
+      className="flex h-dvh flex-col overflow-hidden bg-white text-black dark:bg-neutral-950 dark:text-white"
+      style={
+        {
+          "--layout-width": `${Math.round(canvasWidth * scale)}px`,
+          "--layout-gutter": `${Math.round(PAD_X * scale)}px`,
+          "--canvas-width": `${canvasWidth}px`,
+          "--canvas-height": `${canvasHeight}px`,
+          "--card-height": `${cardHeight}px`,
+          "--scale": scale,
+        } as CSSProperties
+      }
+    >
       {/* Height is pinned explicitly rather than left to size itself from
           content, because this header's children (icon buttons) are shorter
           than the grid page's, so content-sizing makes the two pages' headers
@@ -1027,86 +1268,115 @@ function ItemDetailPageContent() {
 
           The grid header (app/page.tsx) is pinned to this SAME literal, so
           the only way they can drift apart is if someone edits one and not
-          the other. */}
-      <header className="relative flex h-[72px] shrink-0 items-center justify-between px-8">
-        <Link
-          href={closeHref}
-          aria-label="Close"
-          className="z-10 text-xl leading-none text-black/70 hover:text-black dark:text-white/70 dark:hover:text-white"
-        >
-          ×
-        </Link>
+          the other.
 
-        <span className="pointer-events-none absolute inset-x-0 text-center text-[11px] tracking-[0.3em] text-black/50 dark:text-white/50">
-          PIECE DETAILS
-        </span>
-
-        <div className="z-10 flex items-center gap-6">
-          <button
-            onClick={openEditForm}
-            disabled={!item}
-            aria-label="Edit item"
-            className="text-black/70 hover:text-black disabled:opacity-30 dark:text-white/70 dark:hover:text-white"
-          >
-            <svg
-              xmlns="http://www.w3.org/2000/svg"
-              viewBox="0 0 24 24"
-              fill="none"
-              stroke="currentColor"
-              strokeWidth="1.5"
-              className="h-5 w-5"
+          On a wide screen the × and the edit and delete buttons line up with
+          the edges of the layout below. On a phone it's the bar over the
+          photo: ‹ back to the closet, and no title until PIECE DETAILS is
+          open, when ‹ goes back to the piece. */}
+      <header className="h-[72px] shrink-0">
+        <div className="relative mx-auto flex h-full w-full items-center justify-between px-3 lg:max-w-[var(--layout-width)] lg:px-[var(--layout-gutter)]">
+          {detailsOpen && (
+            <button
+              type="button"
+              onClick={hideDetails}
+              aria-label="Back to the piece"
+              className="z-10 flex h-11 w-11 items-center justify-center text-black/70 hover:text-black lg:hidden dark:text-white/70 dark:hover:text-white"
             >
-              <path
-                strokeLinecap="round"
-                strokeLinejoin="round"
-                d="M16.862 4.487l1.687-1.688a1.875 1.875 0 112.652 2.652L6.832 19.82a4.5 4.5 0 01-1.897 1.13l-2.685.8.8-2.685a4.5 4.5 0 011.13-1.897L16.863 4.487z"
-              />
-            </svg>
-          </button>
-
-          <button
-            onClick={() => item && setShowDeleteConfirm(true)}
-            disabled={!item}
-            aria-label="Delete item"
-            className="text-black/70 hover:text-black disabled:opacity-30 dark:text-white/70 dark:hover:text-white"
+              <ChevronIcon direction="left" className="h-6 w-6" />
+            </button>
+          )}
+          <Link
+            href={closeHref}
+            aria-label="Close"
+            className={`z-10 h-11 w-11 items-center justify-center text-black/70 hover:text-black lg:-ml-3 dark:text-white/70 dark:hover:text-white ${
+              detailsOpen ? "hidden lg:flex" : "flex"
+            }`}
           >
-            <svg
-              xmlns="http://www.w3.org/2000/svg"
-              viewBox="0 0 24 24"
-              fill="none"
-              stroke="currentColor"
-              strokeWidth="1.5"
-              className="h-5 w-5"
+            <ChevronIcon direction="left" className="h-6 w-6 lg:hidden" />
+            <span aria-hidden className="hidden text-[22px] leading-none lg:inline">
+              ×
+            </span>
+          </Link>
+
+          <span
+            className={`pointer-events-none absolute inset-x-0 text-center text-[12px] tracking-[0.2em] text-black/70 lg:text-[11px] lg:tracking-[0.3em] lg:text-black/50 dark:text-white/70 dark:lg:text-white/50 ${
+              detailsOpen ? "" : "hidden lg:block"
+            }`}
+          >
+            PIECE DETAILS
+          </span>
+
+          <div className="z-10 flex items-center lg:-mr-3 lg:gap-2">
+            <button
+              onClick={openEditForm}
+              disabled={!item}
+              aria-label="Edit item"
+              className="flex h-11 w-11 items-center justify-center text-black/70 hover:text-black disabled:opacity-30 dark:text-white/70 dark:hover:text-white"
             >
-              <path
-                strokeLinecap="round"
-                strokeLinejoin="round"
-                d="M6 7h12M9 7V5a1 1 0 011-1h4a1 1 0 011 1v2m-8 0v12a2 2 0 002 2h6a2 2 0 002-2V7H8z"
-              />
-            </svg>
-          </button>
+              <svg
+                xmlns="http://www.w3.org/2000/svg"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="1.5"
+                className="h-5 w-5"
+              >
+                <path
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                  d="M16.862 4.487l1.687-1.688a1.875 1.875 0 112.652 2.652L6.832 19.82a4.5 4.5 0 01-1.897 1.13l-2.685.8.8-2.685a4.5 4.5 0 011.13-1.897L16.863 4.487z"
+                />
+              </svg>
+            </button>
+
+            <button
+              onClick={() => item && setShowDeleteConfirm(true)}
+              disabled={!item}
+              aria-label="Delete item"
+              className="flex h-11 w-11 items-center justify-center text-black/70 hover:text-black disabled:opacity-30 dark:text-white/70 dark:hover:text-white"
+            >
+              <svg
+                xmlns="http://www.w3.org/2000/svg"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="1.5"
+                className="h-5 w-5"
+              >
+                <path
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                  d="M6 7h12M9 7V5a1 1 0 011-1h4a1 1 0 011 1v2m-8 0v12a2 2 0 002 2h6a2 2 0 002-2V7H8z"
+                />
+              </svg>
+            </button>
+          </div>
         </div>
       </header>
 
-      {/* The photo on the left, everything about the piece on the right; on
-          a phone, one above the other. The page scrolls as a whole, and on
-          a wide screen the photo stays put while the details scroll past. */}
-      <div className="no-scrollbar min-h-0 flex-1 overflow-y-auto">
-        <div className="mx-auto grid w-full max-w-[1160px] items-start gap-8 px-5 pb-16 pt-2 md:grid-cols-2 md:gap-12 md:px-10 md:pt-6 lg:gap-16">
-          {/* The photos: front, and back when there is one, one at a time.
-              The bars at the bottom switch between them, and so does a swipe
-              across the card. */}
-          <div className="md:sticky md:top-6">
+      {/* A phone: the photo, then everything about the piece under it, in
+          one scrolling page. A wide screen: the photo card on the left and
+          the details on the right, laid out as on a 1440x829 window and
+          zoomed to fit this one (see DESIGN_WIDTH). The lg: sizes inside are
+          that window's pixels. */}
+      <div className="no-scrollbar min-h-0 flex-1 overflow-y-auto lg:flex lg:justify-center">
+        <div className="mx-auto w-full max-w-[560px] lg:mx-0 lg:flex lg:h-[var(--canvas-height)] lg:w-[var(--canvas-width)] lg:max-w-none lg:shrink-0 lg:flex-col lg:justify-center lg:px-[55px] lg:pb-16 lg:pt-6 lg:[zoom:var(--scale)]">
+          <div className="lg:grid lg:grid-cols-2 lg:gap-x-[60px]">
+            {/* The photos: front, and back when there is one, one at a time.
+                The bars at the bottom switch between them, and so does a
+                swipe across the photo. A card on a wide screen; on a phone
+                the photo sits on the page itself. */}
             <div
               onPointerDown={handlePhotoPointerDown}
               onPointerUp={handlePhotoPointerUp}
               onPointerCancel={() => {
                 photoSwipe.current = null
               }}
-              className="relative aspect-square w-full touch-pan-y select-none overflow-hidden rounded-2xl border border-black/10 bg-neutral-50 dark:border-white/10 dark:bg-neutral-900"
+              className="relative aspect-[4/3] max-h-[440px] w-full touch-pan-y select-none overflow-hidden lg:aspect-auto lg:h-[var(--card-height)] lg:max-h-none lg:rounded-[12px] lg:border lg:border-black/10 lg:bg-neutral-50 dark:lg:border-white/10 dark:lg:bg-[#141414]"
             >
               {photos.length > 1 && (
-                <span className="absolute left-5 top-4 z-10 text-[10px] tracking-[0.2em] text-black/45 dark:text-white/45">
+                <span className="absolute left-[27px] top-[24px] z-10 hidden text-[12px] tracking-[0.2em] text-black/45 lg:block dark:text-white/45">
                   {String(shownPhoto + 1).padStart(2, "0")} / {String(photos.length).padStart(2, "0")}
                 </span>
               )}
@@ -1119,7 +1389,7 @@ function ItemDetailPageContent() {
                 photos.map((photo, index) => {
                   const image = (
                     <div
-                      className={`absolute inset-0 flex items-center justify-center p-[9%] transition-opacity duration-300 ${
+                      className={`absolute inset-0 flex items-center justify-center px-[12%] pb-[12%] pt-[2%] transition-opacity duration-300 lg:p-[12%] ${
                         index === shownPhoto ? "opacity-100" : "pointer-events-none opacity-0"
                       }`}
                     >
@@ -1147,7 +1417,7 @@ function ItemDetailPageContent() {
               )}
 
               {photos.length > 1 && (
-                <div className="absolute inset-x-0 bottom-4 z-10 flex justify-center gap-1">
+                <div className="absolute inset-x-0 bottom-1 z-10 flex justify-center gap-1 lg:bottom-[30px] lg:gap-[3px]">
                   {photos.map((photo, index) => (
                     <button
                       key={photo.side}
@@ -1155,10 +1425,10 @@ function ItemDetailPageContent() {
                       onClick={() => setPhotoIndex(index)}
                       aria-label={`Show the ${photo.side} photo`}
                       aria-pressed={index === shownPhoto}
-                      className="flex h-6 items-center px-1"
+                      className="flex h-6 items-center px-1 lg:h-[24px] lg:px-[4px]"
                     >
                       <span
-                        className={`block h-[3px] w-8 rounded-full transition-colors duration-200 ${
+                        className={`block h-[3px] w-7 rounded-full transition-colors duration-200 lg:h-[4px] lg:w-[56px] ${
                           index === shownPhoto ? "bg-black dark:bg-white" : "bg-black/20 dark:bg-white/25"
                         }`}
                       />
@@ -1167,225 +1437,479 @@ function ItemDetailPageContent() {
                 </div>
               )}
             </div>
-          </div>
 
-          <div className="flex min-w-0 flex-col md:pt-4">
-            <p className="text-[11px] uppercase tracking-[0.25em] text-black/45 dark:text-white/45">
-              {item ? (
-                <>
-                  {categoryDisplayName(item.category)}
-                  {item.subcategory ? ` / ${item.subcategory}` : ""}
-                </>
-              ) : (
-                "···"
-              )}
-            </p>
-            <h1 className="mt-3 text-[28px] font-medium leading-[1.15] md:text-[32px]">
-              {item ? item.name ?? item.code : "···"}
-            </h1>
+            <div className="min-w-0 lg:relative lg:h-[var(--card-height)]">
+              {/* Everything about the piece. On a wide screen it scrolls on
+                  its own when it's longer than the photo card (a fragrance's
+                  notes, say), and the actions sit at its foot. On a phone it
+                  stays under PIECE DETAILS, which covers it. */}
+              <div
+                ref={fadeWhenMoreBelow}
+                inert={detailsOpen}
+                className={`no-scrollbar fade-more lg:h-full lg:overflow-y-auto ${detailsOpen ? "lg:hidden" : ""}`}
+              >
+                <div className="flex min-h-full flex-col px-6 pb-[calc(2.5rem+env(safe-area-inset-bottom))] pt-2 lg:px-0 lg:pb-[2px] lg:pt-[16px]">
+                  <p className="text-[11px] uppercase tracking-[0.22em] text-black/45 lg:text-[13px] lg:tracking-[0.26em] dark:text-white/45">
+                    {item ? (
+                      <>
+                        {categoryDisplayName(item.category)}
+                        {item.subcategory ? ` / ${item.subcategory}` : ""}
+                      </>
+                    ) : (
+                      "···"
+                    )}
+                  </p>
+                  <h1 className="mt-2 text-[26px] font-medium leading-[1.18] lg:mt-[10px] lg:text-[34px] lg:leading-[1.17]">
+                    {item ? item.name ?? item.code : "···"}
+                  </h1>
 
-            {/* The brand, when analysis found one or it was set by hand. */}
-            {item?.brand && (
-              <p className="mt-2.5 text-[11px] uppercase tracking-[0.2em] text-black/55 dark:text-white/55">
-                {item.brand}
-              </p>
-            )}
+                  {/* The brand, when analysis found one or it was set by hand. */}
+                  {item?.brand && (
+                    <p className="mt-2 text-[11px] uppercase tracking-[0.16em] text-black/50 lg:mt-[12px] lg:text-[14px] lg:tracking-[0.07em] lg:text-black/55 dark:text-white/50 dark:lg:text-white/55">
+                      {item.brand}
+                    </p>
+                  )}
 
-            {item && isFragrance(item.category, item.subcategory) ? (
-              // A fragrance's notes, performance and when to wear it, in
-              // place of the garment's chips and colours, none of which
-              // describe a scent.
-              <div className="mt-7">
-                <FragrancePanel
-                  notes={item.fragranceNotes}
-                  projection={item.projection}
-                  longevity={item.longevity}
-                  whenToApply={item.whenToApply}
-                  analyzed={item.analyzedAt !== undefined}
-                />
-                {!item.analyzedAt && (
-                  <button
-                    onClick={handleAnalyze}
-                    disabled={isAnalyzing}
-                    className="mt-6 rounded-md bg-black px-4 py-2.5 text-[10px] tracking-[0.2em] text-white disabled:opacity-50 dark:bg-white dark:text-black"
-                  >
-                    {isAnalyzing ? "ANALYZING..." : "ANALYZE WITH AI"}
-                  </button>
-                )}
-              </div>
-            ) : (
-              item && (
-                <>
-                  {/* Silhouette, a phrase at a time, then material: "wide,
-                      full length" and "denim" read WIDE · FULL LENGTH ·
-                      DENIM. Until it's analyzed, the button to do that. */}
-                  {chips.length > 0 ? (
-                    <div className="mt-5 flex flex-wrap gap-2">
-                      {chips.map((chip, index) => (
-                        <span
-                          key={index}
-                          className="rounded-md border border-black/15 bg-black/[0.03] px-3.5 py-2 text-[10px] uppercase tracking-[0.18em] text-black/75 dark:border-white/15 dark:bg-white/[0.05] dark:text-white/80"
+                  {item && fragrance ? (
+                    // A fragrance's notes, performance and when to wear it, in
+                    // place of the garment's chips and colours, none of which
+                    // describe a scent.
+                    <div className="mt-7 lg:mt-[26px]">
+                      <FragrancePanel
+                        notes={item.fragranceNotes}
+                        projection={item.projection}
+                        longevity={item.longevity}
+                        whenToApply={item.whenToApply}
+                        analyzed={item.analyzedAt !== undefined}
+                      />
+                      {!item.analyzedAt && (
+                        <button
+                          onClick={handleAnalyze}
+                          disabled={isAnalyzing}
+                          className="mt-6 rounded-full bg-black px-5 py-2.5 text-[10px] tracking-[0.2em] text-white disabled:opacity-50 lg:rounded-[6px] lg:px-[18px] lg:py-[11px] lg:text-[12px] dark:bg-white dark:text-black"
                         >
-                          {chip}
-                        </span>
-                      ))}
+                          {isAnalyzing ? "ANALYZING..." : "ANALYZE WITH AI"}
+                        </button>
+                      )}
                     </div>
                   ) : (
-                    !item.analyzedAt && (
-                      <button
-                        onClick={handleAnalyze}
-                        disabled={isAnalyzing}
-                        className="mt-5 self-start rounded-md bg-black px-4 py-2.5 text-[10px] tracking-[0.2em] text-white disabled:opacity-50 dark:bg-white dark:text-black"
-                      >
-                        {isAnalyzing ? "ANALYZING..." : "ANALYZE WITH AI"}
-                      </button>
-                    )
-                  )}
-
-                  {displayColors.length > 0 && (
-                    <div className="mt-4 flex flex-wrap items-center gap-x-4 gap-y-2 text-[13px] text-black/65 dark:text-white/65">
-                      {displayColors.map((color, index) => (
-                        <span key={index} className="flex items-center gap-2">
-                          <span
-                            aria-hidden
-                            className="h-3.5 w-3.5 rounded-full border border-black/15 dark:border-white/20"
-                            style={{
-                              backgroundColor: index === 0 ? shadeHex(color.hex, item.colorShade) : color.hex,
-                            }}
-                          />
-                          {colorWords(color.name, index === 0 ? item.colorShade : undefined)}
-                        </span>
-                      ))}
-                    </div>
-                  )}
-
-                  <hr className="mt-7 border-black/10 dark:border-white/10" />
-
-                  {/* What to wear it with: the colours that suit it, then the
-                      pieces in the closet in those colours, strongest
-                      pairing first and one of each kind before any seconds. */}
-                  <section aria-labelledby="style-with" className="mt-7">
-                    <h2 id="style-with" className="text-[12px] font-medium tracking-[0.25em]">
-                      STYLE WITH
-                    </h2>
-                    <p className="mt-4 text-[12px] text-black/50 dark:text-white/50">Complementary colors</p>
-                    {item.complementaryColors && item.complementaryColors.length > 0 ? (
-                      <div className="mt-3 flex flex-wrap gap-3">
-                        {item.complementaryColors.map((color, index) => (
-                          <span
-                            key={index}
-                            title={color.tier ? `${color.name} · ${color.tier}` : color.name}
-                            className="block h-7 w-7 rounded-full border border-black/15 dark:border-white/15"
-                            style={{ backgroundColor: color.hex }}
-                          />
-                        ))}
-                      </div>
-                    ) : (
-                      <p className="mt-2 text-[12px] text-black/35 dark:text-white/35">Not analyzed yet.</p>
-                    )}
-
-                    {item.complementaryColors && item.complementaryColors.length > 0 && allItems !== undefined && (
+                    item && (
                       <>
-                        <div className="mt-6 flex items-baseline justify-between">
-                          <p className="text-[12px] text-black/50 dark:text-white/50">From your wardrobe</p>
-                          {wardrobePairs.length > 4 && (
-                            <button
-                              type="button"
-                              onClick={() => setShowAllPairs((prev) => !prev)}
-                              aria-expanded={showAllPairs}
-                              className="text-[10px] tracking-[0.2em] text-black/50 transition-colors hover:text-black dark:text-white/50 dark:hover:text-white"
-                            >
-                              {showAllPairs ? "SHOW LESS" : "VIEW ALL ›"}
-                            </button>
-                          )}
-                        </div>
-                        {wardrobePairs.length > 0 ? (
-                          <div className="mt-3 grid grid-cols-4 gap-2.5">
-                            {shownPairs.map((piece) => (
-                              <Link
-                                key={piece._id}
-                                href={`/item/${piece._id}`}
-                                title={piece.name ?? piece.code}
-                                className="flex aspect-square items-center justify-center overflow-hidden rounded-lg border border-black/10 bg-neutral-50 p-2 transition-colors hover:border-black/30 dark:border-white/10 dark:bg-neutral-900 dark:hover:border-white/30"
+                        {/* Silhouette, a phrase at a time, then material: "wide,
+                            full length" and "denim" read WIDE · FULL LENGTH ·
+                            DENIM. Pills on a phone, as its mockup has them.
+                            Until it's analyzed, the button to do that. */}
+                        {chips.length > 0 ? (
+                          <div className="mt-5 flex flex-wrap gap-2 lg:mt-[22px] lg:gap-[12px]">
+                            {chips.map((chip, index) => (
+                              <span
+                                key={index}
+                                className="rounded-full border border-black/20 px-3.5 py-[7px] text-[10.5px] uppercase tracking-[0.1em] text-black/80 lg:rounded-[8px] lg:border-black/15 lg:bg-black/[0.03] lg:px-[22px] lg:py-[10px] lg:text-[12px] lg:tracking-[0.12em] dark:border-white/25 dark:text-white/85 dark:lg:border-white/15 dark:lg:bg-white/[0.05]"
                               >
-                                {piece.frontImageUrl ? (
-                                  <img
-                                    src={piece.frontImageUrl}
-                                    alt={piece.name ?? piece.code}
-                                    className="h-full w-full object-contain"
-                                    style={piece.needsFlip ? { transform: "scaleX(-1)" } : undefined}
-                                  />
-                                ) : (
-                                  <span className="text-[10px] tracking-widest text-black/30 dark:text-white/30">
-                                    {piece.code}
-                                  </span>
-                                )}
-                              </Link>
+                                {chip}
+                              </span>
                             ))}
                           </div>
                         ) : (
-                          <p className="mt-2 text-[12px] text-black/35 dark:text-white/35">
-                            Nothing in your closet in these colors yet.
-                          </p>
+                          !item.analyzedAt && (
+                            <button
+                              onClick={handleAnalyze}
+                              disabled={isAnalyzing}
+                              className="mt-5 self-start rounded-full bg-black px-5 py-2.5 text-[10px] tracking-[0.2em] text-white disabled:opacity-50 lg:mt-[22px] lg:rounded-[6px] lg:px-[18px] lg:py-[11px] lg:text-[12px] dark:bg-white dark:text-black"
+                            >
+                              {isAnalyzing ? "ANALYZING..." : "ANALYZE WITH AI"}
+                            </button>
+                          )
                         )}
+
+                        {/* A phone's COLOR row (see colorDots). */}
+                        {colorDots.length > 0 && (
+                          <div className="mt-7 lg:hidden">
+                            <p className="flex items-baseline gap-3">
+                              <span className="text-[11px] tracking-[0.22em] text-black/70 dark:text-white/70">COLOR</span>
+                              <span className="text-[12px] text-black/45 dark:text-white/45">{colorDots[shownDot].words}</span>
+                            </p>
+                            <div className="mt-3 flex flex-wrap gap-3.5">
+                              {colorDots.map((dot, index) => (
+                                <button
+                                  key={index}
+                                  type="button"
+                                  onClick={() => setActiveDot(index)}
+                                  aria-pressed={index === shownDot}
+                                  aria-label={dot.words}
+                                  className={`h-7 w-7 rounded-full border border-black/15 dark:border-white/20 ${
+                                    index === shownDot
+                                      ? "ring-[1.5px] ring-black ring-offset-[3px] ring-offset-white dark:ring-white dark:ring-offset-neutral-950"
+                                      : ""
+                                  }`}
+                                  style={{ backgroundColor: dot.hex }}
+                                />
+                              ))}
+                            </div>
+                          </div>
+                        )}
+
+                        {/* A wide screen's: the piece's colours in words. */}
+                        {displayColors.length > 0 && (
+                          <div className="hidden text-black/65 lg:mt-[16px] lg:flex lg:flex-wrap lg:items-center lg:gap-x-[18px] lg:gap-y-[8px] lg:text-[14px] dark:text-white/65">
+                            {displayColors.map((color, index) => (
+                              <span key={index} className="flex items-center gap-[9px]">
+                                <span
+                                  aria-hidden
+                                  className="h-[20px] w-[20px] rounded-full border border-black/15 dark:border-white/25"
+                                  style={{
+                                    backgroundColor: index === 0 ? shadeHex(color.hex, item.colorShade) : color.hex,
+                                  }}
+                                />
+                                {colorWords(color.name, index === 0 ? item.colorShade : undefined)}
+                              </span>
+                            ))}
+                          </div>
+                        )}
+
+                        <hr className="mt-7 border-black/10 lg:mt-[26px] dark:border-white/10" />
+
+                        {/* What to wear it with: on a wide screen the colours
+                            that suit it and then the pieces in the closet in
+                            those colours, strongest pairing first and one of each
+                            kind before any seconds; on a phone just the pieces
+                            (its colours are in the COLOR row). VIEW ALL opens
+                            STYLING. */}
+                        <section aria-labelledby="style-with" className="mt-6 lg:mt-[24px]">
+                          <div className="flex items-center justify-between">
+                            <h2 id="style-with" className="text-[12px] font-medium tracking-[0.25em] lg:text-[14px] lg:tracking-[0.26em]">
+                              STYLE WITH
+                            </h2>
+                            {pairColors.length > 0 && (
+                              <button
+                                type="button"
+                                onClick={() => showDetails("styling")}
+                                className="flex items-center gap-1 text-[11px] tracking-[0.16em] text-black/55 transition-colors hover:text-black lg:hidden dark:text-white/55 dark:hover:text-white"
+                              >
+                                VIEW ALL
+                                <ChevronIcon direction="right" className="h-3.5 w-3.5" />
+                              </button>
+                            )}
+                          </div>
+                          {pairColors.length > 0 ? (
+                            <>
+                              <p className="hidden text-black/50 lg:mt-[14px] lg:block lg:text-[13px] dark:text-white/50">
+                                Complementary colors
+                              </p>
+                              <div className="hidden lg:mt-[12px] lg:flex lg:flex-wrap lg:gap-[13px]">
+                                {pairColors.map((color, index) => (
+                                  <span
+                                    key={index}
+                                    title={color.tier ? `${color.name} · ${color.tier}` : color.name}
+                                    className="block h-[34px] w-[34px] rounded-full border border-black/15 dark:border-white/15"
+                                    style={{ backgroundColor: color.hex }}
+                                  />
+                                ))}
+                              </div>
+                              {allItems !== undefined && (
+                                <>
+                                  <div className="hidden lg:mt-[22px] lg:flex lg:items-baseline lg:justify-between">
+                                    <p className="text-[13px] text-black/50 dark:text-white/50">From your wardrobe</p>
+                                    <button
+                                      type="button"
+                                      onClick={() => showDetails("styling")}
+                                      className="text-[12px] tracking-[0.2em] text-black/50 transition-colors hover:text-black dark:text-white/50 dark:hover:text-white"
+                                    >
+                                      VIEW ALL ›
+                                    </button>
+                                  </div>
+                                  {wardrobePairs.length > 0 ? (
+                                    <div className="mt-4 grid grid-cols-4 gap-2.5 lg:mt-[12px] lg:gap-[15px]">
+                                      {wardrobePairs.slice(0, 4).map((piece) => (
+                                        <PieceTile key={piece._id} piece={piece} />
+                                      ))}
+                                    </div>
+                                  ) : (
+                                    <p className={`mt-3 lg:mt-[10px] ${detailsNote}`}>
+                                      Nothing in your closet in these colors yet.
+                                    </p>
+                                  )}
+                                </>
+                              )}
+                            </>
+                          ) : (
+                            <p className={`mt-3 lg:mt-[14px] ${detailsNote}`}>
+                              {item.analyzedAt ? "No colors to pair it with yet." : "Not analyzed yet."}
+                            </p>
+                          )}
+                        </section>
                       </>
-                    )}
-                  </section>
-                </>
-              )
-            )}
-
-            {item && inBuilder && (
-              <Link
-                href={`/outfits/new?with=${id}`}
-                className="mt-8 flex h-12 w-full items-center justify-center rounded-md bg-black text-[11px] tracking-[0.25em] text-white transition-opacity hover:opacity-90 dark:bg-[#e9e8e3] dark:text-black"
-              >
-                BUILD OUTFIT WITH THIS PIECE
-              </Link>
-            )}
-
-            {/* When it was added, how often it's been worn and what it's
-                worth, opened under the link rather than over the page. */}
-            <div className="mt-5 flex flex-col items-center">
-              <button
-                type="button"
-                onClick={() => setShowAnalytics((prev) => !prev)}
-                disabled={!item}
-                aria-expanded={showAnalytics}
-                aria-controls="piece-analytics"
-                className="text-[10px] tracking-[0.2em] text-black/50 transition-colors hover:text-black disabled:opacity-30 dark:text-white/50 dark:hover:text-white"
-              >
-                VIEW PIECE ANALYTICS ↗
-              </button>
-              {showAnalytics && item && (
-                <div
-                  id="piece-analytics"
-                  className="animate-fade-in mt-4 flex w-full flex-col gap-2 rounded-lg border border-black/10 px-4 py-2 text-xs tracking-widest dark:border-white/10"
-                >
-                  <div className="flex justify-between border-b border-hairline py-2">
-                    <span className="text-black/40 dark:text-white/40">DATE ADDED</span>
-                    <span className="uppercase">{formatDate(item.createdAt)}</span>
-                  </div>
-                  <div className="flex justify-between border-b border-hairline py-2">
-                    <span className="text-black/40 dark:text-white/40">TIMES WORN</span>
-                    <span className="uppercase">{item.timesWorn ?? 0}</span>
-                  </div>
-                  <div className="flex justify-between py-2">
-                    <span className="text-black/40 dark:text-white/40">ITEM VALUE</span>
-                    <span className="uppercase">{item.itemValue ?? "Not set"}</span>
-                  </div>
-                  {/* Runs analysis again on an analyzed piece, e.g. after the
-                      prompt changes. */}
-                  {item.analyzedAt && (
-                    <button
-                      onClick={handleAnalyze}
-                      disabled={isAnalyzing}
-                      className="mb-1 self-start text-[10px] text-black/50 transition-colors hover:text-black disabled:opacity-50 dark:text-white/50 dark:hover:text-white"
-                    >
-                      {isAnalyzing ? "RE-ANALYZING..." : "RE-ANALYZE"}
-                    </button>
+                    )
                   )}
+
+                  {/* The actions: at the foot of the column on a wide screen,
+                      under the rest on a phone. */}
+                  <div className="mt-8 flex flex-col lg:mt-auto lg:pt-[28px]">
+                    {item && inBuilder && (
+                      <Link
+                        href={`/outfits/new?with=${id}`}
+                        aria-label="BUILD OUTFIT WITH THIS PIECE"
+                        className="relative flex h-12 w-full items-center justify-center rounded-full bg-black text-[12px] tracking-[0.25em] text-white transition-opacity hover:opacity-90 lg:h-[52px] lg:rounded-[7px] lg:text-[14px] lg:tracking-[0.28em] dark:bg-[#e9e8e3] dark:text-black"
+                      >
+                        <span className="lg:hidden">BUILD OUTFIT</span>
+                        <span className="hidden lg:inline">BUILD OUTFIT WITH THIS PIECE</span>
+                        <ChevronIcon direction="right" className="absolute right-5 h-4 w-4 lg:hidden" />
+                      </Link>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => showDetails("analytics")}
+                      disabled={!item}
+                      className="mt-5 flex items-center justify-center gap-2 self-center text-[11px] tracking-[0.2em] text-black/50 transition-colors hover:text-black disabled:opacity-30 lg:mt-[20px] lg:gap-[9px] lg:text-[12px] dark:text-white/50 dark:hover:text-white"
+                    >
+                      <BarsIcon className="h-4 w-4 lg:h-[16px] lg:w-[16px]" />
+                      <span>
+                        <span className="hidden lg:inline">VIEW </span>PIECE ANALYTICS
+                      </span>
+                      <ChevronIcon direction="right" className="h-3.5 w-3.5 lg:h-[14px] lg:w-[14px]" />
+                    </button>
+                  </div>
                 </div>
+              </div>
+
+              {/* PIECE DETAILS: over the page on a phone, under the header;
+                  in place of the column above on a wide screen. */}
+              {detailsOpen && item && (
+                <section
+                  aria-label="Piece details"
+                  className="piece-details-in fixed inset-x-0 bottom-0 top-[72px] z-30 flex flex-col bg-white lg:absolute lg:inset-0 lg:z-auto lg:bg-transparent dark:bg-neutral-950 dark:lg:bg-transparent"
+                >
+                  <div className="mx-auto flex w-full max-w-[560px] items-center gap-3 px-5 pt-2 lg:max-w-none lg:gap-[12px] lg:px-0 lg:pt-[8px]">
+                    <button
+                      type="button"
+                      onClick={hideDetails}
+                      aria-label="Back to the piece"
+                      className="hidden h-[46px] w-[46px] shrink-0 items-center justify-center rounded-full border border-black/15 text-black/70 transition-colors hover:text-black lg:flex dark:border-white/15 dark:text-white/70 dark:hover:text-white"
+                    >
+                      <ChevronIcon direction="left" className="h-5 w-5" />
+                    </button>
+                    <div
+                      role="tablist"
+                      aria-label="Piece details"
+                      className="flex flex-1 rounded-full border border-black/15 p-1 dark:border-white/15"
+                    >
+                      {DETAILS_TABS.map((tab) => (
+                        <button
+                          key={tab.key}
+                          type="button"
+                          role="tab"
+                          id={`piece-tab-${tab.key}`}
+                          aria-selected={openTab === tab.key}
+                          aria-controls="piece-tabpanel"
+                          onClick={() => showDetails(tab.key)}
+                          className={`h-10 flex-1 rounded-full border text-[11px] tracking-[0.16em] transition-colors duration-200 lg:h-[44px] lg:text-[12px] ${
+                            openTab === tab.key
+                              ? "border-black/20 bg-black/[0.06] text-black dark:border-white/25 dark:bg-white/[0.1] dark:text-white"
+                              : "border-transparent text-black/55 hover:text-black dark:text-white/55 dark:hover:text-white"
+                          }`}
+                        >
+                          {tab.label}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+
+                  <div
+                    key={openTab}
+                    ref={fadeWhenMoreBelow}
+                    id="piece-tabpanel"
+                    role="tabpanel"
+                    aria-labelledby={`piece-tab-${openTab}`}
+                    className="no-scrollbar fade-more mx-auto min-h-0 w-full max-w-[560px] flex-1 overflow-y-auto px-6 lg:max-w-none lg:px-0"
+                  >
+                    <div className="pb-[calc(2.5rem+env(safe-area-inset-bottom))] lg:pb-[24px]">
+                      {openTab === "details" && (
+                        <>
+                          <h3 className={`mt-8 lg:mt-[30px] ${detailsHeading}`}>DETAILS</h3>
+                          <dl className="mt-2 lg:mt-[6px]">
+                            <DetailRow
+                              label="Category"
+                              value={`${titleCase(categoryDisplayName(item.category))}${
+                                item.subcategory ? ` · ${titleCase(item.subcategory)}` : ""
+                              }`}
+                            />
+                            {item.brand && <DetailRow label="Brand" value={item.brand} />}
+                            {item.size && <DetailRow label="Size" value={item.size} />}
+                            {fragrance ? (
+                              <>
+                                {item.projection && <DetailRow label="Projection" value={titleCase(item.projection)} />}
+                                {item.longevity && <DetailRow label="Longevity" value={item.longevity.toLowerCase()} />}
+                                {(["top", "middle", "base"] as const).map((tier) =>
+                                  item.fragranceNotes?.[tier]?.length ? (
+                                    <DetailRow
+                                      key={tier}
+                                      label={`${titleCase(tier)} notes`}
+                                      value={titleCase(item.fragranceNotes[tier].join(", "))}
+                                    />
+                                  ) : null
+                                )}
+                              </>
+                            ) : (
+                              <>
+                                {item.silhouette && <DetailRow label="Fit" value={titleCase(item.silhouette)} />}
+                                {item.material && <DetailRow label="Material" value={titleCase(item.material)} />}
+                                {displayColors.length > 0 && (
+                                  <DetailRow
+                                    label="Color"
+                                    value={displayColors
+                                      .map((color, index) => colorWords(color.name, index === 0 ? item.colorShade : undefined))
+                                      .join(", ")}
+                                  />
+                                )}
+                              </>
+                            )}
+                          </dl>
+
+                          {!fragrance && (
+                            <>
+                              <h3 className={`mt-10 lg:mt-[36px] ${detailsHeading}`}>COLOR PAIRS</h3>
+                              {pairColors.length > 0 ? (
+                                <div className="mt-4 flex flex-wrap gap-3.5 lg:mt-[14px] lg:gap-[14px]">
+                                  {pairColors.map((color, index) => (
+                                    <span
+                                      key={index}
+                                      title={color.tier ? `${color.name} · ${color.tier}` : color.name}
+                                      className="block h-8 w-8 rounded-full border border-black/15 lg:h-[34px] lg:w-[34px] dark:border-white/15"
+                                      style={{ backgroundColor: color.hex }}
+                                    />
+                                  ))}
+                                </div>
+                              ) : (
+                                <p className={`mt-3 ${detailsNote}`}>Not analyzed yet.</p>
+                              )}
+
+                              {pairColors.length > 0 && allItems !== undefined && (
+                                <>
+                                  <hr className="mt-8 border-black/10 lg:mt-[30px] dark:border-white/10" />
+                                  <h3 className={`mt-7 lg:mt-[28px] ${detailsHeading}`}>PIECES TO PAIR</h3>
+                                  {wardrobePairs.length > 0 ? (
+                                    <div className="mt-4 grid grid-cols-4 gap-2.5 lg:mt-[14px] lg:gap-[15px]">
+                                      {wardrobePairs.slice(0, 4).map((piece) => (
+                                        <PieceTile key={piece._id} piece={piece} />
+                                      ))}
+                                    </div>
+                                  ) : (
+                                    <p className={`mt-3 ${detailsNote}`}>Nothing in your closet in these colors yet.</p>
+                                  )}
+                                </>
+                              )}
+                            </>
+                          )}
+
+                          {item.description && (
+                            <>
+                              <hr className="mt-8 border-black/10 lg:mt-[30px] dark:border-white/10" />
+                              <h3 className={`mt-7 lg:mt-[28px] ${detailsHeading}`}>ABOUT</h3>
+                              <p className="mt-3 text-[15px] leading-[1.6] text-black/75 lg:mt-[12px] lg:text-[16px] dark:text-white/80">
+                                {item.description}
+                              </p>
+                            </>
+                          )}
+                        </>
+                      )}
+
+                      {openTab === "styling" &&
+                        (fragrance ? (
+                          <>
+                            <h3 className={`mt-8 lg:mt-[30px] ${detailsHeading}`}>WHEN TO APPLY</h3>
+                            {item.whenToApply ? (
+                              <dl className="mt-2 lg:mt-[6px]">
+                                {WHEN_TO_APPLY_CATEGORIES.map((category) => (
+                                  <DetailRow
+                                    key={category.key}
+                                    label={titleCase(category.label)}
+                                    value={(item.whenToApply?.[category.key] ?? []).join(" · ") || "—"}
+                                  />
+                                ))}
+                              </dl>
+                            ) : (
+                              <p className={`mt-3 ${detailsNote}`}>Not analyzed yet.</p>
+                            )}
+                          </>
+                        ) : (
+                          <>
+                            <h3 className={`mt-8 lg:mt-[30px] ${detailsHeading}`}>COLOR PAIRS</h3>
+                            {pairColors.length > 0 ? (
+                              <ul className="mt-2 lg:mt-[6px]">
+                                {pairColors.map((color, index) => (
+                                  <li
+                                    key={index}
+                                    className="flex items-center gap-3 border-b border-black/10 py-3 lg:gap-[14px] lg:py-[13px] dark:border-white/10"
+                                  >
+                                    <span
+                                      aria-hidden
+                                      className="h-6 w-6 shrink-0 rounded-full border border-black/15 lg:h-[26px] lg:w-[26px] dark:border-white/15"
+                                      style={{ backgroundColor: color.hex }}
+                                    />
+                                    <span className="flex-1 text-[14px] lg:text-[15px]">{titleCase(color.name)}</span>
+                                    {color.tier && (
+                                      <span className="text-[10px] tracking-[0.2em] text-black/50 lg:text-[11px] dark:text-white/50">
+                                        {color.tier}
+                                      </span>
+                                    )}
+                                  </li>
+                                ))}
+                              </ul>
+                            ) : (
+                              <p className={`mt-3 ${detailsNote}`}>Not analyzed yet.</p>
+                            )}
+
+                            {pairColors.length > 0 && allItems !== undefined && (
+                              <>
+                                <h3 className={`mt-9 lg:mt-[34px] ${detailsHeading}`}>
+                                  FROM YOUR WARDROBE
+                                  {wardrobePairs.length > 0 && (
+                                    <span className="ml-2 font-normal text-black/40 dark:text-white/40">{wardrobePairs.length}</span>
+                                  )}
+                                </h3>
+                                {wardrobePairs.length > 0 ? (
+                                  <div className="mt-4 grid grid-cols-3 gap-x-2.5 gap-y-4 sm:grid-cols-4 lg:mt-[14px] lg:gap-x-[15px] lg:gap-y-[18px]">
+                                    {wardrobePairs.map((piece) => (
+                                      <PieceTile key={piece._id} piece={piece} named />
+                                    ))}
+                                  </div>
+                                ) : (
+                                  <p className={`mt-3 ${detailsNote}`}>Nothing in your closet in these colors yet.</p>
+                                )}
+                              </>
+                            )}
+                          </>
+                        ))}
+
+                      {openTab === "analytics" && (
+                        <>
+                          <h3 className={`mt-8 lg:mt-[30px] ${detailsHeading}`}>ANALYTICS</h3>
+                          <dl className="mt-2 lg:mt-[6px]">
+                            <DetailRow label="Date added" value={formatDate(item.createdAt)} />
+                            <DetailRow label="Times worn" value={item.timesWorn ?? 0} />
+                            <DetailRow label="Item value" value={item.itemValue ?? "Not set"} />
+                            <DetailRow label="Last analyzed" value={item.analyzedAt ? formatDate(item.analyzedAt) : "Not yet"} />
+                          </dl>
+                          {/* Runs analysis (again), e.g. after the prompt changes. */}
+                          <button
+                            type="button"
+                            onClick={handleAnalyze}
+                            disabled={isAnalyzing}
+                            className="mt-6 h-11 w-full rounded-full border border-black/20 text-[11px] tracking-[0.2em] transition-colors hover:border-black/40 disabled:opacity-50 lg:mt-[24px] lg:h-[46px] lg:text-[12px] dark:border-white/20 dark:hover:border-white/40"
+                          >
+                            {item.analyzedAt
+                              ? isAnalyzing
+                                ? "RE-ANALYZING..."
+                                : "RE-ANALYZE"
+                              : isAnalyzing
+                                ? "ANALYZING..."
+                                : "ANALYZE WITH AI"}
+                          </button>
+                        </>
+                      )}
+                    </div>
+                  </div>
+                </section>
               )}
             </div>
           </div>
@@ -1463,6 +1987,31 @@ function ItemDetailPageContent() {
                   className="border border-black/10 bg-white px-2 py-2 text-sm dark:border-white/10 dark:bg-neutral-900 dark:text-white"
                 />
               </label>
+
+              {/* Shown under the name and on PIECE DETAILS. Analysis fills
+                  the brand in for footwear, hats and fragrances, and redoes
+                  it when they're analyzed again; on anything else, what's
+                  typed here stays. */}
+              <div className="grid grid-cols-2 gap-4">
+                <label className="flex flex-col gap-1 text-xs tracking-widest text-black/60 dark:text-white/60">
+                  BRAND (OPTIONAL)
+                  <input
+                    value={editBrand}
+                    onChange={(e) => setEditBrand(e.target.value)}
+                    placeholder="Nike"
+                    className="border border-black/10 bg-white px-2 py-2 text-sm dark:border-white/10 dark:bg-neutral-900 dark:text-white"
+                  />
+                </label>
+                <label className="flex flex-col gap-1 text-xs tracking-widest text-black/60 dark:text-white/60">
+                  SIZE (OPTIONAL)
+                  <input
+                    value={editSize}
+                    onChange={(e) => setEditSize(e.target.value)}
+                    placeholder="M"
+                    className="border border-black/10 bg-white px-2 py-2 text-sm dark:border-white/10 dark:bg-neutral-900 dark:text-white"
+                  />
+                </label>
+              </div>
 
               {/* COLOR(S) and TONE are hidden for fragrances. A perfume's
                   "color" is the bottle's, which says nothing about the scent

@@ -182,6 +182,12 @@ export const updateItem = mutation({
     // here leaves whatever's already stored untouched rather than wiping
     // it to false.
     needsFlip: v.optional(v.boolean()),
+    // BRAND and SIZE from the edit menu. The page always sends them, as ""
+    // to clear one; left out altogether (an older page) they stay as they
+    // are. Analysis still replaces the brand on the pieces it looks for one
+    // on (see wantsBrand in convex/analyze.ts).
+    brand: v.optional(v.string()),
+    size: v.optional(v.string()),
     // Hand-written note pyramid from the EDIT menu, for fragrances. Exists
     // because the pyramid is a factual claim the AI can get wrong or honestly
     // decline (see FRAGRANCE_GUIDANCE in convex/analyze.ts), and there needs
@@ -257,6 +263,8 @@ export const updateItem = mutation({
       silhouetteHint: args.silhouetteHint,
       itemValue: args.itemValue,
       ...(args.needsFlip !== undefined ? { needsFlip: args.needsFlip } : {}),
+      ...(args.brand !== undefined ? { brand: args.brand.trim() || undefined } : {}),
+      ...(args.size !== undefined ? { size: args.size.trim() || undefined } : {}),
       ...(args.fragranceNotes !== undefined
         ? { fragranceNotes: args.fragranceNotes ?? undefined }
         : {}),
@@ -396,6 +404,9 @@ export const saveAnalysis = internalMutation({
     // attempt's confidence rather than preserving a possibly-stale answer
     // from an earlier run.
     brand: v.optional(v.string()),
+    // ABOUT on the piece's page (see the schema). Always sent; "" clears an
+    // old one when this analysis didn't write a usable one.
+    description: v.optional(v.string()),
     complementaryColors: v.array(
       v.object({
         category: v.optional(v.string()),
@@ -467,6 +478,7 @@ export const saveAnalysis = internalMutation({
       ...(args.brand !== undefined
         ? { brand: args.brand || undefined, productId: undefined }
         : {}),
+      ...(args.description !== undefined ? { description: args.description || undefined } : {}),
       complementaryColors: args.complementaryColors,
       // `?? undefined` is the clearing step: setting a key to undefined in a
       // Convex patch removes the field, so an explicit null from analysis

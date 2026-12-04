@@ -254,6 +254,25 @@ HOW MANY. Return between ${MIN_COMPLEMENT_COUNT} and ${MAX_COMPLEMENT_COUNT} ent
 // accessories too, not just shirts and pants.
 const MATERIAL_GUIDANCE = `Estimate the most likely material based on visual cues in the photo — texture, weave, sheen, thickness, drape, and stitching. Keep the answer short (one or two words). Depending on the item, this could be a fabric (cotton, denim, wool, linen, corduroy, fleece, knit, polyester, nylon, silk, satin, canvas) or a non-fabric material for things like shoes and accessories (leather, suede, rubber, metal, plastic, wood). A confident best guess is fine even when the exact material isn't 100% certain from a photo alone.`
 
+// ABOUT on the piece's page: what's worth knowing about it that the
+// silhouette, material and colours don't already say. Every piece but a
+// fragrance, whose character read ("fragranceCharacter") is used instead.
+const DESCRIPTION_GUIDANCE = `Also write a short DESCRIPTION of this specific piece: one or two plain sentences, the way a good shop listing would put it. Say how heavy or textured the fabric looks, the details you can actually see (a graphic, embroidery, a print, distressing, hardware, pockets, stitching) and how it's cut. Stick to what's in the photo. No brand names, no sizes, and no selling language ("perfect for", "elevate", "must-have").`
+
+// The ABOUT text, tidied: one paragraph, or "" (which clears an old one)
+// when nothing usable came back. Not part of the retry gate: a reading
+// without it is still a good reading.
+function aboutText(value: unknown): string {
+  if (typeof value !== "string") return ""
+  const text = value.replace(/\s+/g, " ").trim()
+  if (text.length < 20) return ""
+  if (text.length <= 600) return text
+  // Whole sentences, up to the limit.
+  const cut = text.slice(0, 600)
+  const end = cut.lastIndexOf(". ")
+  return end > 100 ? cut.slice(0, end + 1) : `${cut.trimEnd()}…`
+}
+
 // The item's own color palette — kept in sync with colorOptions in
 // app/item/[id]/page.tsx. The AI picks names only from this list (see
 // buildItemColorGuidance above); the hex values below are then looked up
@@ -1151,8 +1170,7 @@ export const analyzeItem = action({
     // a fresh attempt each time rather than trusting a possibly stale
     // guess.
     //
-    // Kept in sync with the identical check in app/item/[id]/page.tsx,
-    // which decides whether the brand line renders under the item name.
+    // A brand typed into the edit menu is replaced only on these pieces.
     const wantsBrand =
       item.category === "SHOES" ||
       (item.category === "ACCESSORIES" && (item.subcategory === "HATS" || item.subcategory === "FRAGRANCES"))
@@ -1243,6 +1261,7 @@ ${COLOR_THEORY_GUIDANCE}
 ${pairingGuidance}
 
 ${MATERIAL_GUIDANCE}
+${wantsFragranceProfile ? "" : `\n${DESCRIPTION_GUIDANCE}\n`}
 ${isFootwear ? `\n${FOOTWEAR_ORIENTATION_GUIDANCE}\n` : ""}
 ${needsName ? `\n${NAME_GUIDANCE}\n` : ""}
 ${wantsBrand ? `\n${BRAND_GUIDANCE}\n` : ""}
@@ -1254,7 +1273,7 @@ Respond with ONLY valid JSON, no other text, in exactly this shape:
   "silhouette": "the silhouette description described above, as a single short comma-separated phrase",
   "material": "the material guess described above, as a short 1-2 word phrase",
   "colors": ["BLACK"],
-  "colorShade": "DARK",${isFootwear ? `\n  "toeAndHeelSides": "e.g. toe on the left, heel/opening on the right",\n  "facingDirection": "LEFT",` : ""}${needsName ? `\n  "name": "______",` : ""}${wantsBrand ? `\n  "brandEvidence": "e.g. the specific text or logo mark you can actually see — not a general brand vibe",\n  "brand": "the brand name on its own, or null if not confident enough to name one",` : ""}
+  "colorShade": "DARK",${wantsFragranceProfile ? "" : `\n  "description": "one or two short sentences about the piece, as described above",`}${isFootwear ?`\n  "toeAndHeelSides": "e.g. toe on the left, heel/opening on the right",\n  "facingDirection": "LEFT",` : ""}${needsName ? `\n  "name": "______",` : ""}${wantsBrand ? `\n  "brandEvidence": "e.g. the specific text or logo mark you can actually see — not a general brand vibe",\n  "brand": "the brand name on its own, or null if not confident enough to name one",` : ""}
   "complementaryColors": [
     { "name": "______", "tier": "EXCELLENT" },
     { "name": "______", "tier": "EXCELLENT" },
@@ -1636,6 +1655,9 @@ For the fragrance fields, follow the fragrance instructions above. Write "fragra
       // confidently identify the brand this time actively clears a stale
       // guess instead of leaving it looking current.
       brand: wantsBrand ? identifiedBrand : undefined,
+      // ABOUT on the piece's page: the description, or for a fragrance its
+      // character read (checked above to be real sentences).
+      description: aboutText(wantsFragranceProfile ? parsed.fragranceCharacter : parsed.description),
       // Mirrors the most prominent item color into the legacy single-color
       // field, so anything still reading primaryColor stays consistent
       // with the new colors[0].

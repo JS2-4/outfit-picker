@@ -195,12 +195,25 @@ export default function NewOutfitPage() {
     noteTimer.current = setTimeout(() => setNote(null), 3200)
   }
 
-  // Bring the lit row into view: its row on a wide screen, its tab on a phone.
-  // Whichever isn't on screen is display:none, and scrolling it does nothing.
+  // Bring the lit row into view: its row in the rows column on a wide screen,
+  // its tab in the tab strip on a phone. Only that column or strip scrolls:
+  // scrollIntoView would scroll the page too, and while the phone's sheet is
+  // still rising into place (builder-sheet-in) that dragged the whole page up.
+  // Whichever isn't on screen is display:none, and is skipped.
   useEffect(() => {
     if (!lit) return
     for (const el of document.querySelectorAll<HTMLElement>(`[data-row="${lit}"], [data-tab="${lit}"]`)) {
-      el.scrollIntoView({ block: "nearest", inline: "nearest", behavior: "smooth" })
+      const box = el.parentElement
+      if (!box || el.offsetParent === null) continue
+      const outer = box.getBoundingClientRect()
+      const inner = el.getBoundingClientRect()
+      if (el.dataset.tab) {
+        const by = inner.left < outer.left ? inner.left - outer.left - 12 : inner.right > outer.right ? inner.right - outer.right + 12 : 0
+        if (by) box.scrollBy({ left: by, behavior: "smooth" })
+      } else {
+        const by = inner.top < outer.top ? inner.top - outer.top : inner.bottom > outer.bottom - 48 ? inner.bottom - outer.bottom + 48 : 0
+        if (by) box.scrollBy({ top: by, behavior: "smooth" })
+      }
     }
   }, [lit])
 
@@ -289,8 +302,16 @@ export default function NewOutfitPage() {
   const sheet = litRow ?? rows[0]
   const rowLabel = (row: Row) => row.caption.charAt(0) + row.caption.slice(1).toLowerCase()
 
+  // The page's arrival (see builder-draw-in in app/globals.css): the model
+  // is drawn in straight away, the rows slide in once the closet is here to
+  // fill them, and the caption follows the model.
+  const ready = items !== undefined
+
   const captionBlock = (
-    <div className="flex min-h-11 shrink-0 flex-col items-center gap-2 text-center">
+    <div
+      className="builder-fade-in flex min-h-11 shrink-0 flex-col items-center gap-2 text-center"
+      style={{ "--delay": "900ms" } as CSSProperties}
+    >
       <span className="text-[10px] tracking-[0.3em] text-black/50 lg:text-[11px] lg:tracking-[0.25em] dark:text-white/50">
         {caption.label}
       </span>
@@ -380,7 +401,7 @@ export default function NewOutfitPage() {
             className="no-scrollbar flex min-h-0 shrink-0 flex-col overflow-y-auto pb-12 [mask-image:linear-gradient(to_bottom,black_calc(100%_-_48px),transparent)]"
             style={{ width: px(780), maxWidth: "62%", gap: px(10), paddingRight: px(6) }}
           >
-            {rows.map(({ row, entries, index, pick }) => {
+            {rows.map(({ row, entries, index, pick }, order) => {
               const on = lit === row.key
               return (
                 <div
@@ -390,8 +411,8 @@ export default function NewOutfitPage() {
                     on
                       ? "border-black/50 bg-black/[0.03] dark:border-white/55 dark:bg-white/[0.045]"
                       : "border-black/10 dark:border-white/10"
-                  }`}
-                  style={{ padding: `${px(12)}px ${px(8)}px`, borderRadius: px(18) }}
+                  } ${ready ? "builder-row-in" : "builder-waiting"}`}
+                  style={{ padding: `${px(12)}px ${px(8)}px`, borderRadius: px(18), "--row": order } as CSSProperties}
                 >
                   <OutfitSlider
                     entries={entries}
@@ -413,7 +434,13 @@ export default function NewOutfitPage() {
             className="flex min-w-0 flex-1 flex-col items-center justify-center border-l border-black/10 dark:border-white/10"
             style={{ paddingLeft: px(32), gap: px(20) }}
           >
-            <OutfitModel lit={lit} worn={worn} label={modelLabel} className="shrink-0" style={{ height: px(710) }} />
+            <OutfitModel
+              lit={lit}
+              worn={worn}
+              label={modelLabel}
+              className="builder-draw-in shrink-0"
+              style={{ height: px(710) }}
+            />
             {captionBlock}
           </aside>
         </div>
@@ -427,13 +454,13 @@ export default function NewOutfitPage() {
               lit={lit}
               worn={worn}
               label={modelLabel}
-              className="absolute inset-y-0 left-1/2 h-full -translate-x-1/2"
+              className="builder-draw-in absolute inset-y-0 left-1/2 h-full -translate-x-1/2"
             />
           </div>
           {captionBlock}
         </div>
 
-        <div className="shrink-0 rounded-t-[20px] border-t border-black/10 bg-neutral-50 pb-5 pt-2.5 dark:border-white/10 dark:bg-neutral-900">
+        <div className="builder-sheet-in shrink-0 rounded-t-[20px] border-t border-black/10 bg-neutral-50 pb-5 pt-2.5 dark:border-white/10 dark:bg-neutral-900">
           <span aria-hidden className="mx-auto mb-3.5 block h-1 w-10 rounded-full bg-black/15 dark:bg-white/20" />
           <div className="no-scrollbar flex gap-1.5 overflow-x-auto px-3">
             {rows.map(({ row }) => {
@@ -458,7 +485,7 @@ export default function NewOutfitPage() {
           </div>
           <OutfitSlider
             key={sheet.row.key}
-            className="mt-3.5"
+            className={`mt-3.5 ${ready ? "builder-fade-in" : "builder-waiting"}`}
             entries={sheet.entries}
             index={sheet.index}
             onPick={(next) => choose(sheet.row.key, sheet.pick, next)}

@@ -93,7 +93,19 @@ export default defineSchema({
     // logo or an iconic enough design. Left unset whenever the AI wasn't
     // confident, or the item's (category, subcategory) is out of scope —
     // never a placeholder/guessed value.
+    //
+    // It can also be typed in from the edit menu, on any piece. Analysis
+    // only replaces it on the pieces it looks for a brand on.
     brand: v.optional(v.string()),
+    // The size on the piece's label — "M", "32x30", "10.5", "100 ML". Typed
+    // in from the edit menu; nothing else sets it.
+    size: v.optional(v.string()),
+    // A sentence or two about the piece, written by analysis: the fabric, the
+    // details in the photo (a graphic, embroidery, hardware) and the cut, or
+    // for a fragrance, how it reads. ABOUT on the piece's page. Every
+    // analysis replaces it, and clears it if none came back, so it can't go
+    // on describing an old photo.
+    description: v.optional(v.string()),
     // DEPRECATED — superseded by `brand` above. Held a specific brand +
     // product/model guess ("Nike Air Force 1", "Dior Sauvage") back when
     // the AI was asked to pin the exact product. That proved both harder

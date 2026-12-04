@@ -105,6 +105,123 @@ main {
     drop-shadow(0 0 10px rgba(255, 255, 255, 0.45));
 }
 
+/* The outfit builder arriving (app/outfits/new/page.tsx): the model drawn in
+   from the head down, the rows sliding in one after another once the closet
+   has loaded, the caption under the model last, and on a phone the sheet
+   rising from the bottom edge. Each holds its first frame through its delay
+   (fill-mode backwards) and leaves nothing set once it's done, so the lit
+   part's glow isn't clipped afterwards. builder-waiting keeps the rows
+   hidden until there's something in them to show. */
+@keyframes builderDrawIn {
+  from {
+    opacity: 0;
+    clip-path: inset(0 0 100% 0);
+    transform: translateY(10px);
+  }
+  35% {
+    opacity: 1;
+  }
+  to {
+    opacity: 1;
+    clip-path: inset(0 0 0 0);
+    transform: none;
+  }
+}
+
+@keyframes builderRowIn {
+  from {
+    opacity: 0;
+    transform: translateX(-28px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@keyframes builderSheetIn {
+  from {
+    transform: translateY(100%);
+  }
+  to {
+    transform: none;
+  }
+}
+
+@keyframes builderFadeIn {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+.builder-draw-in {
+  animation: builderDrawIn 1100ms cubic-bezier(0.45, 0.05, 0.2, 1) 120ms backwards;
+}
+
+.builder-row-in {
+  animation: builderRowIn 560ms cubic-bezier(0.2, 0.8, 0.2, 1) backwards;
+  animation-delay: calc(80ms + var(--row, 0) * 55ms);
+}
+
+.builder-sheet-in {
+  animation: builderSheetIn 620ms cubic-bezier(0.2, 0.8, 0.2, 1) 160ms backwards;
+}
+
+.builder-fade-in {
+  animation: builderFadeIn 500ms ease-out backwards;
+  animation-delay: var(--delay, 0ms);
+}
+
+.builder-waiting {
+  opacity: 0;
+}
+
+/* A column that scrolls on its own, faded at its foot while there's more of
+   it below (fadeWhenMoreBelow in app/item/[id]/page.tsx). */
+.fade-more[data-more] {
+  mask-image: linear-gradient(to bottom, black calc(100% - 56px), transparent);
+}
+
+/* PIECE DETAILS opening on a piece's page (app/item/[id]/page.tsx): in from
+   the right on a phone, where it covers the page, and a fade on a wide
+   screen, where it takes the place of the details column. */
+@keyframes pieceDetailsIn {
+  from {
+    opacity: 0;
+    transform: translateX(24px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+.piece-details-in {
+  animation: pieceDetailsIn 280ms cubic-bezier(0.2, 0.8, 0.2, 1) both;
+}
+
+@media (min-width: 1024px) {
+  .piece-details-in {
+    animation-name: fadeIn;
+    animation-duration: 220ms;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .builder-draw-in,
+  .builder-row-in,
+  .builder-sheet-in,
+  .builder-fade-in,
+  .piece-details-in {
+    animation: fadeIn 200ms ease-out backwards;
+  }
+}
+
 @keyframes fadeInUp {
   from {
     opacity: 0;

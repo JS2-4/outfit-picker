@@ -20,8 +20,72 @@ const sortOptions: { key: SortMode; label: string }[] = [
   { key: "NAME", label: "NAME" },
 ]
 
+// The outfits page with no outfits on it: a hanger, what's missing, and the
+// two ways forward. Adding pieces opens the closet's Add Item form (/?add=1).
+// It says so when the closet is empty too, since that's the first thing to
+// fix.
+function EmptyOutfits({ closetEmpty }: { closetEmpty: boolean }) {
+  return (
+    <div className="animate-fade-in flex min-h-full flex-col items-center justify-center py-10 text-center">
+      <svg
+        xmlns="http://www.w3.org/2000/svg"
+        viewBox="0 0 120 72"
+        fill="none"
+        stroke="currentColor"
+        strokeWidth="2"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+        aria-hidden
+        className="w-[150px] text-black/45 drop-shadow-[0_6px_14px_rgba(0,0,0,0.08)] sm:w-[184px] dark:text-white/75 dark:drop-shadow-[0_0_9px_rgba(255,255,255,0.35)]"
+      >
+        <path d="M52 13a8 8 0 1 1 11.2 7.3c-1.9.9-3.2 2.6-3.2 4.7V28" />
+        <path d="M60 28 111 61.5c2.6 1.7 1.4 5.5-1.6 5.5H10.6c-3 0-4.2-3.8-1.6-5.5z" />
+      </svg>
+      <h2 className="mt-9 text-[16px] font-light tracking-[0.15em] sm:text-[23px] sm:tracking-[0.2em]">
+        {closetEmpty ? "YOUR WARDROBE IS EMPTY" : "NO OUTFITS YET"}
+      </h2>
+      <p className="mt-4 max-w-[400px] text-[14px] leading-relaxed text-black/50 sm:text-[15px] dark:text-white/55">
+        {closetEmpty
+          ? "Add pieces to organize your clothing, build outfits, and get styling insights."
+          : "Build outfits from the pieces in your closet and get styling insights on them."}
+      </p>
+      <div className="mt-9 flex w-full max-w-[460px] flex-col gap-3 sm:flex-row sm:gap-4">
+        <Link
+          href="/?add=1"
+          className="flex h-12 items-center justify-center gap-2.5 rounded-lg sm:flex-1 bg-black text-[12px] tracking-[0.2em] text-white transition-opacity hover:opacity-85 dark:bg-[#efefef] dark:text-black"
+        >
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" aria-hidden className="h-4 w-4">
+            <path d="M12 5v14M5 12h14" />
+          </svg>
+          ADD PIECES
+        </Link>
+        <Link
+          href="/outfits/new"
+          className="flex h-12 items-center justify-center gap-2.5 rounded-lg sm:flex-1 border border-black/20 text-[12px] tracking-[0.2em] transition-colors hover:border-black/45 dark:border-white/25 dark:hover:border-white/50"
+        >
+          <svg
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="currentColor"
+            strokeWidth="1.5"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+            aria-hidden
+            className="h-4 w-4"
+          >
+            <path d="M12 3l9 5-9 5-9-5 9-5zM3 12.5l9 5 9-5M3 17l9 5 9-5" />
+          </svg>
+          BUILD AN OUTFIT
+        </Link>
+      </div>
+    </div>
+  )
+}
+
 export default function OutfitsPage() {
   const outfits = useDeviceQuery(api.outfits.getAllOutfits)
+  // Only read when there are no outfits, for what the empty page says.
+  const closetPieces = useDeviceQuery(api.items.getAllItems, outfits?.length === 0 ? {} : "skip")
   const deleteOutfit = useDeviceMutation(api.outfits.deleteOutfit)
 
   // Header state, mirroring the closet page so the two tabs behave
@@ -277,18 +341,10 @@ export default function OutfitsPage() {
       </div>
 
       <div className="no-scrollbar flex-1 overflow-y-auto px-8 pb-14">
-        {outfits === undefined ? (
+        {outfits === undefined || (outfits.length === 0 && closetPieces === undefined) ? (
           <p className="pt-4 text-sm text-black/40 dark:text-white/40">Loading...</p>
         ) : outfits.length === 0 ? (
-          <div className="animate-fade-in flex h-full flex-col items-center justify-center gap-3 text-center">
-            <p className="text-sm text-black/40 dark:text-white/40">No outfits yet.</p>
-            <Link
-              href="/outfits/new"
-              className="bg-black px-4 py-2 text-xs tracking-widest text-white transition-transform duration-150 hover:scale-105 active:scale-95 dark:bg-white dark:text-black"
-            >
-              BUILD AN OUTFIT
-            </Link>
-          </div>
+          <EmptyOutfits closetEmpty={closetPieces?.length === 0} />
         ) : visibleOutfits.length === 0 ? (
           // Distinct from "No outfits yet" — you have outfits, the filter just
           // hides them all. Saying so, and offering the way out, beats an

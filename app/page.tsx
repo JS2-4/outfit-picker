@@ -460,7 +460,9 @@ function HomePageContent() {
   const [activeCategory, setActiveCategory] = useState<Category>(
     categoryParam && categories.includes(categoryParam) ? categoryParam : "SHIRTS"
   )
-  const [showAddForm, setShowAddForm] = useState(false)
+  // Opened as /?add=1 (ADD PIECES on the empty outfits page), the Add Item
+  // form starts open.
+  const [showAddForm, setShowAddForm] = useState(() => searchParams.get("add") === "1")
   const [newItemName, setNewItemName] = useState("")
   // The Add Item form's category and type: the pill at the top of the modal.
   const [newItemCategory, setNewItemCategory] = useState<Category>("SHIRTS")
@@ -578,6 +580,15 @@ function HomePageContent() {
     setBackPreviewUrl(url)
     return () => URL.revokeObjectURL(url)
   }, [backImageFile])
+
+  // A form opened by /?add=1 takes the 1 off the address, so a reload
+  // doesn't open it again.
+  useEffect(() => {
+    if (searchParams.get("add") !== "1") return
+    const address = new URL(window.location.href)
+    address.searchParams.delete("add")
+    window.history.replaceState(null, "", address)
+  }, [searchParams])
 
   // Lets ESC close whichever overlay is on top: the Add Item modal's type
   // picker first, then the modal itself, then the SORT BY dropdown. (The
