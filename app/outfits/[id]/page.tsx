@@ -14,6 +14,20 @@ function categoryDisplayName(category?: string | null): string {
   return category ?? ""
 }
 
+// What an outfit is rated on (convex/analyzeOutfit.ts). The overall rating
+// is the average of the three.
+const SCORES = [
+  { key: "cohesion", label: "COHESION" },
+  { key: "silhouette", label: "SILHOUETTE" },
+  { key: "style", label: "STYLE" },
+] as const
+
+// "7.3", or "7" for a whole number (every rating from before the three
+// scores is one).
+function ratingText(rating: number): string {
+  return Number.isInteger(rating) ? String(rating) : rating.toFixed(1)
+}
+
 type Tab = "strengths" | "suggestions" | "whenToWear"
 
 const tabs: { key: Tab; label: string }[] = [
@@ -136,9 +150,45 @@ export default function OutfitDetailPage() {
             </div>
             <div className="flex justify-between border-b border-black/10 py-2 dark:border-white/10">
               <span className="text-black/40 dark:text-white/40">RATING</span>
-              <span>{outfit.rating ? `${outfit.rating}/10` : "Not analyzed yet"}</span>
+              <span>{outfit.rating !== undefined ? `${ratingText(outfit.rating)}/10` : "Not analyzed yet"}</span>
             </div>
           </div>
+
+          {/* The three scores the rating is the average of, each with why. */}
+          {outfit.scores ? (
+            <div className="flex flex-col gap-5">
+              {SCORES.map(({ key, label }) => {
+                const score = outfit.scores![key]
+                return (
+                  <div key={key} className="flex flex-col gap-2">
+                    <div className="flex items-baseline justify-between text-xs tracking-widest">
+                      <span className="text-black/40 dark:text-white/40">{label}</span>
+                      <span>{score}/10</span>
+                    </div>
+                    <div
+                      role="meter"
+                      aria-label={label}
+                      aria-valuemin={1}
+                      aria-valuemax={10}
+                      aria-valuenow={score}
+                      className="h-[3px] overflow-hidden rounded-full bg-black/10 dark:bg-white/10"
+                    >
+                      <div className="h-full rounded-full bg-black dark:bg-white" style={{ width: `${score * 10}%` }} />
+                    </div>
+                    {outfit.scoreNotes && (
+                      <p className="text-sm text-black/60 dark:text-white/60">{outfit.scoreNotes[key]}</p>
+                    )}
+                  </div>
+                )
+              })}
+            </div>
+          ) : (
+            outfit.analyzedAt && (
+              <p className="text-[10px] leading-relaxed tracking-widest text-black/40 dark:text-white/40">
+                RATED BEFORE COHESION, SILHOUETTE AND STYLE. RE-ANALYZE TO SEE THEM.
+              </p>
+            )
+          )}
 
           {outfit.analyzedAt ? (
             <div className="flex flex-col gap-4">
@@ -201,12 +251,23 @@ export default function OutfitDetailPage() {
 
                 {activeTab === "whenToWear" && <p className="text-sm">{outfit.whenToWear}</p>}
               </div>
+
+              {/* Rates it again: after the pieces' photos change, or to get
+                  the three scores on an outfit rated before them. */}
+              <button
+                type="button"
+                onClick={handleAnalyze}
+                disabled={isAnalyzing}
+                className="self-start text-[10px] tracking-[0.2em] text-black/50 transition-colors hover:text-black disabled:opacity-50 dark:text-white/50 dark:hover:text-white"
+              >
+                {isAnalyzing ? "RE-ANALYZING..." : "RE-ANALYZE"}
+              </button>
             </div>
           ) : (
             <button
               onClick={handleAnalyze}
               disabled={isAnalyzing}
-              className="self-start bg-black px-4 py-2 text-xs tracking-widest text-white transition-transform duration-150 hover:scale-105 active:scale-95 disabled:opacity-50 disabled:hover:scale-100 dark:bg-white dark:text-black"
+              className="self-start rounded-lg bg-black px-4 py-2 text-xs tracking-widest text-white transition-transform duration-150 hover:scale-105 active:scale-95 disabled:opacity-50 disabled:hover:scale-100 dark:bg-neutral-200 dark:text-black"
             >
               {isAnalyzing ? "ANALYZING..." : "ANALYZE OUTFIT"}
             </button>

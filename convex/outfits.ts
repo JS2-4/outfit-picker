@@ -192,37 +192,27 @@ export const saveOutfitAnalysis = internalMutation({
     name: v.string(),
     description: v.string(),
     kind: v.string(),
+    // The average of the three scores, to one decimal place.
     rating: v.number(),
-    ratingBreakdown: v.object({
-      silhouette: v.number(),
-      color: v.number(),
-      proportion: v.number(),
-      cohesion: v.number(),
-      footwearAccessories: v.number(),
-    }),
+    scores: v.object({ cohesion: v.number(), silhouette: v.number(), style: v.number() }),
+    scoreNotes: v.object({ cohesion: v.string(), silhouette: v.string(), style: v.string() }),
     strengths: v.array(v.string()),
     weaknesses: v.array(v.string()),
     suggestions: v.array(v.string()),
-    biggestStrength: v.string(),
-    biggestWeakness: v.string(),
-    highestImpactImprovement: v.string(),
     whenToWear: v.string(),
   },
+  returns: v.null(),
   handler: async (ctx, args) => {
-    await ctx.db.patch(args.id, {
-      name: args.name,
-      description: args.description,
-      kind: args.kind,
-      rating: args.rating,
-      ratingBreakdown: args.ratingBreakdown,
-      strengths: args.strengths,
-      weaknesses: args.weaknesses,
-      suggestions: args.suggestions,
-      biggestStrength: args.biggestStrength,
-      biggestWeakness: args.biggestWeakness,
-      highestImpactImprovement: args.highestImpactImprovement,
-      whenToWear: args.whenToWear,
+    const { id, ...analysis } = args
+    await ctx.db.patch("outfits", id, {
+      ...analysis,
+      // What a rating from before the three scores left behind.
+      ratingBreakdown: undefined,
+      biggestStrength: undefined,
+      biggestWeakness: undefined,
+      highestImpactImprovement: undefined,
       analyzedAt: Date.now(),
     })
+    return null
   },
 })

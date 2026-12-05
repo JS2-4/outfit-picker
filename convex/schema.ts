@@ -205,9 +205,18 @@ export default defineSchema({
     name: v.optional(v.string()),
     description: v.optional(v.string()),
     kind: v.optional(v.string()),
+    // The overall rating: the average of the three scores below, to one
+    // decimal place (an outfit rated before them has a whole number).
     rating: v.optional(v.number()),
-    // Per-dimension sub-scores from the outfit evaluation rubric (section 18:
-    // silhouette / color / proportion / cohesion / footwear+accessories).
+    // What an outfit is rated on, each 1-10 (convex/analyzeOutfit.ts):
+    // cohesion, how well the colours, textures, patterns and pieces
+    // complement each other; silhouette, how well the proportions, fit,
+    // layering and overall shape work together; style, how intentional,
+    // distinctive and appealing it is. With a sentence or two on each.
+    scores: v.optional(v.object({ cohesion: v.number(), silhouette: v.number(), style: v.number() })),
+    scoreNotes: v.optional(v.object({ cohesion: v.string(), silhouette: v.string(), style: v.string() })),
+    // From before the three scores: five sub-scores, and the three "biggest"
+    // lines below, which nothing showed. Rating an outfit again clears them.
     ratingBreakdown: v.optional(
       v.object({
         silhouette: v.number(),
@@ -220,8 +229,6 @@ export default defineSchema({
     strengths: v.optional(v.array(v.string())),
     weaknesses: v.optional(v.array(v.string())),
     suggestions: v.optional(v.array(v.string())),
-    // Single distilled highlights, distinct from the fuller strengths/
-    // weaknesses/suggestions arrays above.
     biggestStrength: v.optional(v.string()),
     biggestWeakness: v.optional(v.string()),
     highestImpactImprovement: v.optional(v.string()),
